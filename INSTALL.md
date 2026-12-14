@@ -1,0 +1,44 @@
+# RdpDeck 安装说明（Windows x64）
+
+## 系统要求
+- Windows 10/11 客户端版（Home/Pro），x64
+- 管理员权限
+- 已安装 RDPWrap 且 ini 匹配本机 termsrv.dll 版本
+
+## 安装步骤
+
+1. **解压**本压缩包到任意目录（路径建议不含中文/空格）。
+   目录结构应为：
+   ```
+   RdpDeck/
+     RdpDeck.exe
+     native/runtime/   （运行时 DLL，必须与 exe 同级保留）
+     README.md / LICENSE / NOTICES.md
+   ```
+   ⚠ 不要只拷 exe——`native/runtime/` 文件夹必须跟着，否则原生宿主加载失败。
+
+2. **安装 Microsoft Visual C++ Redistributable (x64)**
+   https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+3. **安装 RDPWrap**（多会话核心）
+   https://github.com/stascorp/rdpwrap
+   - 用 RDPWInst 安装；确保 rdpwrap.ini 支持本机 termsrv 版本
+     （RDPWInst 会提示；不支持时更新 ini）。
+   - 注意：RDPWrap 修改 termsrv 行为，可能违反 Microsoft EULA，自担风险。
+
+4. **安装 Interception 驱动**（输入隔离，可选但推荐）
+   https://github.com/oblitum/Interception
+   安装后需重启。
+
+5. **以管理员身份运行 RdpDeck.exe**，在界面里添加子系统（本地账号），
+   设置密码，登录即可。
+
+## 常见问题
+- **登录黑屏/卡住**：见 README 与 docs/wedge-analysis.md（RDP 重连退化）。
+  减少反复断开重连；必要时重启系统。
+- **原生宿主加载失败**：确认 native/runtime/ 与 exe 同级，且装了 VC++ Redist。
+- **多会话不生效**：RDPWrap ini 是否匹配本机 termsrv 版本。
+
+## 许可
+源码 MIT（LICENSE）；第三方组件见 NOTICES.md。本包含 FreeRDP/FFmpeg/OpenSSL 等
+运行时 DLL，遵循各自许可（FFmpeg 为 LGPL/GPL，源码可从 https://ffmpeg.org 获取）。
