@@ -143,7 +143,8 @@ class App(tk.Tk):
         self.bind("<FocusIn>", self._on_focus)
 
         if not _is_admin():
-            self.log.warn("当前不是管理员：登录 / 打开程序 / 退出登录 会失败，请点右上角「以管理员重启」")
+            self.log.warn("当前不是管理员：登录 / 打开程序 / 退出登录 会失败。"
+                          "点右上角「以管理员重启」（会弹 UAC），或用管理员终端运行 python entry.py")
         else:
             self.log.info("已以管理员身份运行")
 
@@ -571,6 +572,12 @@ class App(tk.Tk):
                   foreground="#1565c0").pack(anchor="w")
 
         self.buttons: dict[str, ttk.Button] = {}
+
+        # 不是管理员时给一个显眼的自救入口：登录/打开程序/注销都提权后才能做，
+        # 而原来的提示让用户"点右上角「以管理员重启」"，界面上却没有这个按钮。
+        if not _is_admin():
+            ttk.Button(header, text="以管理员重启", command=self._relaunch_admin,
+                       style="Big.TButton").pack(side="right", padx=(6, 0))
 
         def add_action(key: str, text: str, command, big: bool = False) -> None:
             button = ttk.Button(header, text=text, command=command,

@@ -35,11 +35,16 @@ pwsh -File scripts/fetch-deps.ps1
 # 3) 构建原生宿主（需 CMake + MSVC + FreeRDP 开发库）
 cmake -S native -B native/build
 cmake --build native/build --config Release
-# 4) 运行（源码方式）
-python entry.py
+# 4) 运行（源码方式，需要管理员）
+pwsh -File scripts/run-admin.ps1     # 弹 UAC，以管理员启动
+# 或者：普通终端里 python entry.py，然后在界面右上角点「以管理员重启」
+# 或者：在「管理员终端」里 cd 到仓库根，再 python entry.py
 # 或打包 exe
 pyinstaller RdpDeck.spec
 ```
+
+> 提权是硬要求：创建/注销会话、`schtasks`、`cmdkey`、RDPWrap 状态检查都要管理员权限。
+> 以普通权限启动时界面能打开，但登录会失败。
 
 ## 架构概览
 

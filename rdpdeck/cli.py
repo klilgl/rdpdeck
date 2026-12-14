@@ -273,6 +273,16 @@ def cmd_elevate(args) -> int:
     if rest and rest[0] == "elevate":
         rest = rest[1:]
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if getattr(sys, "frozen", False):
+        # 打包后的 exe 不是解释器，传 "-c 代码" 不会执行（旧实现会静默失败）。
+        # 直接以管理员重启自身即可，exe 默认就是图形界面。
+        params = subprocess.list2cmdline(rest) if rest else None
+        result = ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", sys.executable, params, os.path.dirname(sys.executable), 1)
+        if result <= 32:
+            print(f"[!] 提权失败（{result}）")
+            return 1
+        return 0
     code = (
         "import os, sys;"
         f"os.chdir({root!r});"
