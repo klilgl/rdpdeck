@@ -47,6 +47,17 @@
     `C:\Users\Public\RdpDeck\`。
   - 计数为 0 且「失败 N」：状态栏会带出具体原因（绝对定位失败 / 光标卡住 / 按钮发送失败）。
   - 抖动（px）默认 0；调大会让每次点击在目标附近随机偏移，小按钮容易打空。
+- **登录被阻止，提示「用户配置单元被残留占用（没有对应会话）」**：
+  账号离线时 hive 仍挂在 `HKU\<SID>` 下、`ProfileList\State` 非 0。常见原因是历史遗留的
+  加载任务（`RdpDeck_Agent_*` / `RdpDeck_App_*`）在账号未登录时被触发，做了一次批处理
+  登录把配置挂上了。处理：
+  1. 用管理员运行 `pwsh -File scripts\fix-profile-lock.ps1`（会卸载 hive 并把 State 复位；
+     先加 `-WhatIf` 可只看不动作）。
+  2. 若脚本提示「still used by a process」，说明有进程仍持有配置，**重启系统**后即释放。
+  3. 新版程序会在启动时自动清理离线账号的加载任务，注销/关闭时也会删除，避免再次发生。
+- **不想让程序建这些加载任务**：它们只为「登录时拉起会话内代理 / 自启程序」服务，
+  账号在线时才建立；若你在排查问题，可直接用管理员执行
+  `schtasks /delete /f /tn RdpDeck_Agent_<账号>` 与 `schtasks /delete /f /tn RdpDeck_App_<账号>`。
 
 ## 许可
 源码 MIT（LICENSE）；第三方组件见 NOTICES.md。

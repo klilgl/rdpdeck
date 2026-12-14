@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import socket
@@ -33,6 +35,67 @@ def _decode(data: bytes) -> str:
 def _run(args: list[str]) -> tuple[int, str]:
     proc = subprocess.run(args, capture_output=True, creationflags=NO_WINDOW)
     return proc.returncode, _decode((proc.stdout or b"") + (proc.stderr or b""))
+
+
+# ---------------------------------------------------------------- 加载任务
+#
+# 代理/自启用计划任务实现，任务以目标账号身份注册。它们在账号在线时是有用的
+# 功能件，但**账号离线时留着它们很危险**：Task Scheduler 为拿到该身份会做一次
+# 批处理登录 → 挂载用户 hive → ProfileList\State 变成非 0 → 该账号再次登录时
+# winlogon 直接失败、会话卡在"查询中"（也就是本项目反复遇到的锁死态）。
+#
+# 所以策略是：只在需要时建、账号下线就删、启动时把离线账号的任务清干净。
+
+TASK_AGENT = "RdpDeck_Agent_{user}"
+TASK_APP = "RdpDeck_App_{user}"
+
+
+def _product_tasks() -> list[tuple[str, str]]:
+    """列出本产品建过的加载任务：[(kind, user)]，kind 为 agent / app。"""
+    code, text = _run(["schtasks", "/query", "/fo", "CSV", "/nh"])
+    if code != 0:
+        return []
+    found: list[tuple[str, str]] = []
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        tail = row[0].strip().rsplit("\\", 1)[-1]
+        for prefix, kind in (("RdpDeck_Agent_", "agent"), ("RdpDeck_App_", "app")):
+            if tail.startswith(prefix) and len(tail) > len(prefix):
+                found.append((kind, tail[len(prefix):]))
+                break
+    return found
+
+
+def remove_tasks(user: str, log: core.Log | None = None) -> None:
+    """删掉该账号的加载任务（任务本就不存在时静默忽略）。"""
+    for template in (TASK_AGENT, TASK_APP):
+        task = template.format(user=user)
+        code, _text = _run(["schtasks", "/delete", "/f", "/tn", task])
+        if code == 0 and log is not None:
+            log.info(f"已删除加载任务 {task}（下次登录按需重建）")
+
+
+def cleanup_offline_tasks(log: core.Log | None = None) -> int:
+    """删除所有"账号当前不在线"的加载任务，返回删除个数。
+
+    启动时调用一次即可：离线账号的任务留下来只会制造锁死态，没有任何收益。
+    """
+    online = {item["user"].lower() for item in win32.list_sessions() if item["active"]}
+    removed = 0
+    for kind, user in _product_tasks():
+        if user.lower() in online:
+            continue
+        task = (TASK_AGENT if kind == "agent" else TASK_APP).format(user=user)
+        code, text = _run(["schtasks", "/delete", "/f", "/tn", task])
+        if code == 0:
+            removed += 1
+            if log is not None:
+                log.warn(f"已清理离线账号 {user} 的加载任务 {task}"
+                         "（这类任务会在账号离线时挂载用户配置，导致后续登录卡死）")
+        elif log is not None:
+            log.warn(f"清理加载任务 {task} 失败：{text.strip()}")
+    return removed
 
 
 # ---------------------------------------------------------------- 代理
@@ -113,10 +176,14 @@ def ensure_agent(sub: core.Subsystem, log: core.Log) -> bool:
     session = session_for(sub)
     if session is None:
         return False
+    locked = profile_locked(sub.user)
+    if locked:
+        log.warn(f"不创建代理任务：{sub.user} 的用户配置未释放（{locked}）")
+        return False
     if agent_info(session["id"]):
         return True
     cmd = _agent_cmd()
-    task = f"RdpDeck_Agent_{sub.user}"
+    task = TASK_AGENT.format(user=sub.user)
     password = core.unprotect(sub.password) if sub.password else ""
     args = [
         "schtasks", "/create", "/f", "/tn", task, "/tr", _quote_task(cmd),
@@ -149,11 +216,34 @@ def configure_watch(sub: core.Subsystem, log: core.Log) -> bool:
 
 # ---------------------------------------------------------------- 会话定位
 
-def session_for(sub: core.Subsystem) -> dict | None:
+def session_for_user(user: str) -> dict | None:
     for item in win32.list_sessions():
-        if item["user"].lower() == sub.user.lower() and item["active"]:
+        if item["user"].lower() == user.lower() and item["active"]:
             return item
     return None
+
+
+def session_for(sub: core.Subsystem) -> dict | None:
+    return session_for_user(sub.user)
+
+
+def profile_locked(user: str) -> str:
+    """账号的用户配置是否处于"锁死/被残留占用"状态；返回原因，空串表示健康。
+
+    锁死态登录必然失败并留下坏会话，所以此时连加载任务都不该再建——
+    建任务这件事本身就会让 Task Scheduler 去登录该账号、再次挂载 hive。
+    """
+    try:
+        from . import recovery  # 延迟导入，避免与 recovery 形成循环
+        state = recovery.profile_state(user)
+        if state not in (None, 0):
+            return f"ProfileList State={state}"
+        sid = recovery.profile_sid(user)
+        if sid and recovery.hive_mounted(sid) and session_for_user(user) is None:
+            return "用户配置单元仍挂载但没有会话"
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
 
 
 def mstsc_file(user: str) -> Path:
@@ -225,6 +315,9 @@ def close_client(user: str) -> None:
         except OSError:
             pass
     close_mstsc(user)
+    # 账号下线后加载任务没有用处，留着只会在它下次被触发时挂载用户配置。
+    # 下次登录时 ensure_agent / _run_app 会按需重建。
+    remove_tasks(user)
 
 
 _CONNECT_LOCK = threading.Lock()
@@ -580,7 +673,16 @@ def launch(sub: core.Subsystem, log: core.Log) -> int | None:
         return pid
 
     # 3. 计划任务
-    task = f"RdpDeck_App_{sub.user}"
+    # 只有交互式任务能安全地以该身份启动程序；账号不在线时绝不能注册加载任务，
+    # 否则 Task Scheduler 会为它做批处理登录、挂载用户配置（见文件头的说明）。
+    if session_for(sub) is None:
+        log.warn(f"子系统 {sub.user} 已离线，跳过创建启动任务")
+        return None
+    locked = profile_locked(sub.user)
+    if locked:
+        log.warn(f"不创建启动任务：{sub.user} 的用户配置未释放（{locked}）")
+        return None
+    task = TASK_APP.format(user=sub.user)
     command = f'"{sub.exe}" {sub.args}'.strip()
     args = [
         "schtasks", "/create", "/f", "/tn", task, "/tr", command,

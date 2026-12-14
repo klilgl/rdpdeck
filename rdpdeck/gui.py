@@ -161,6 +161,13 @@ class App(tk.Tk):
         except Exception:  # noqa: BLE001
             pass
 
+        # 清理离线账号遗留的加载任务：它们在账号不在线时被触发会挂载用户配置，
+        # 把 ProfileList State 顶成非 0，之后该账号登录必然卡死。
+        try:
+            launcher.cleanup_offline_tasks(self.log)
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---------------------------------------------------------------- 热键
 
     def _install_hotkey(self) -> None:
@@ -495,6 +502,12 @@ class App(tk.Tk):
                         n = recovery.logoff_user(item.user)
                         if n:
                             self.log.info(f"已注销 {item.name} 的会话 {n} 个")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    try:
+                        # 账号下线后加载任务只会带来风险（离线时被触发会挂载配置），
+                        # 下次连接时按需重建即可。
+                        launcher.remove_tasks(item.user, self.log)
                     except Exception:  # noqa: BLE001
                         pass
         else:
@@ -1595,8 +1608,15 @@ class App(tk.Tk):
             self.log.info(f"{name}：启动完整注销流程（注销→服务端完全释放→安全可用）")
 
             def work():
-                return recovery.logoff_until_ready(
+                res = recovery.logoff_until_ready(
                     user, timeout=60.0, log=self.log.info)
+                # 注销后加载任务即可删除：账号离线时它们被触发会挂载用户配置，
+                # 把 ProfileList State 顶成非 0，导致下次登录卡死。
+                try:
+                    launcher.remove_tasks(user, self.log)
+                except Exception:  # noqa: BLE001
+                    pass
+                return res
 
             def done(res):
                 self._lifecycle_end()
