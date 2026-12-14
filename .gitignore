@@ -1,0 +1,37 @@
+# Build artifacts
+/build/
+/dist/
+/releases/
+/native/build/
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+*.exp
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local config / secrets (never commit)
+config.json
+*.local.json
+backups/
+*.reg
+*.evtx
+*.dmp
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# Logs
+*.log
