@@ -1071,6 +1071,27 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- 连接后看门狗
 
+    def _ensure_agent_async(self, sub) -> None:
+        """确保会话内代理在跑（后台执行，界面不卡）。
+
+        代理提供脚本/连点/抓帧/打开程序这些"会话内代劳"的能力。native 后端不经过
+        launcher 的连接编排，所以必须在"会话已就绪"之后主动补这一步；否则
+        agent_request 拿不到代理，界面只会弹一个「启动失败 None」。
+        """
+        def work():
+            ok = launcher.ensure_agent(sub, self.log)
+            if ok:
+                launcher.configure_watch(sub, self.log)
+            return ok
+
+        def done(ok):
+            if not ok:
+                self.log.warn(
+                    f"{sub.name}：会话内代理没有启动，脚本 / 连点 / 抓帧 / 打开程序会不可用"
+                    "（可重新登录该子系统重试）")
+
+        self._run_bg(work, done)
+
     def _start_connect_watchdog(self, sub, bk) -> None:
         """连接后 6 秒内用三重断言确认会话真的建成了，替代 30 秒盲等。
 
@@ -1093,6 +1114,10 @@ class App(tk.Tk):
                 self._not_ready.discard(sub.id)
                 recovery.note_connect_result(True)
                 self.log.ok(f"{sub.name} 会话已就绪（看门狗 {elapsed:.1f}s）")
+                # native 后端不经过 launcher 的连接编排，这里必须补上"拉起会话内代理"。
+                # 之前漏了这一步：代理从未启动 → 脚本/连点/抓帧/打开程序全部执行不了
+                # （脚本面板表现为「启动失败 None」）。
+                self._ensure_agent_async(sub)
                 return
             if verdict != wd.PENDING:
                 self._watchdog_fail(sub, bk, wd.describe(verdict))
@@ -1812,6 +1837,8 @@ class App(tk.Tk):
         if sid is None:
             messagebox.showinfo("提示", "这个子系统还没有登录")
             return
+        # 代理没起来时脚本命令只会拿到 None，先补一次（已在跑时是空操作）
+        self._ensure_agent_async(sub)
         ClickDialog(self, sub, sid)
 
     def on_script_tool(self) -> None:
@@ -1823,6 +1850,7 @@ class App(tk.Tk):
         if sid is None:
             messagebox.showinfo("提示", "这个子系统还没有登录")
             return
+        self._ensure_agent_async(sub)
         ScriptDialog(self, sub, sid)
 
     def show_help(self) -> None:
@@ -2406,7 +2434,14 @@ class ScriptDialog(tk.Toplevel):
             "cmd": "play", "steps": self.steps, "jitter": jitter,
             "delay_min": 0, "delay_max": delay, "once": once,
         }, timeout=10)
-        if not reply or not reply.get("ok"):
+        if not reply:
+            messagebox.showerror(
+                "启动失败",
+                "会话内代理没有响应。\n\n"
+                "刚登录时它需要几秒才起来；若一直如此，请重新登录该子系统后再试。\n"
+                "（日志里会出现「会话内代理没有启动」的提示）", parent=self)
+            return
+        if not reply.get("ok"):
             messagebox.showerror("启动失败", str(reply), parent=self)
             return
         mouse = "Interception" if reply.get("mouse") else "SendInput"
@@ -2590,7 +2625,13 @@ class ClickDialog(tk.Toplevel):
 
     def _send(self, payload) -> dict | None:
         reply = launcher.agent_request(self.sid, payload)
-        if not reply or not reply.get("ok"):
+        if not reply:
+            messagebox.showerror(
+                "点击失败",
+                "会话内代理没有响应（多半是代理未运行）。\n"
+                "请重新登录该子系统后再试。", parent=self)
+            return None
+        if not reply.get("ok"):
             messagebox.showerror("点击失败", str(reply), parent=self)
             return None
         return reply

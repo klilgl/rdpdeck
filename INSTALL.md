@@ -39,6 +39,8 @@
 - **原生宿主加载失败**：确认 native/runtime/ 与 exe 同级，且装了 VC++ Redist。
 - **多会话不生效**：RDPWrap ini 是否匹配本机 termsrv 版本。
 - **脚本/连点点了没反应**：脚本面板的状态栏会显示「已点 N/M · 通道」。
+  - 若直接弹「启动失败」：说明会话内代理没在跑（日志里会有「会话内代理没有启动」）。
+    新版会在连上后自动拉起；仍失败时重新登录该子系统即可。
   - 显示 `SendInput` 且有「退回 SendInput」计数：说明 Interception 通道不可用
     （缺 `C:\Users\Public\RdpDeck\interception.dll`，或 Interception 驱动未装/未重启）。
    使用原始输入的游戏通常会忽略 SendInput 的点击，因此表现为"点了没反应"。
