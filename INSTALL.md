@@ -40,5 +40,8 @@
 - **多会话不生效**：RDPWrap ini 是否匹配本机 termsrv 版本。
 
 ## 许可
-源码 MIT（LICENSE）；第三方组件见 NOTICES.md。本包含 FreeRDP/FFmpeg/OpenSSL 等
-运行时 DLL，遵循各自许可（FFmpeg 为 LGPL/GPL，源码可从 https://ffmpeg.org 获取）。
+源码 MIT（LICENSE）；第三方组件见 NOTICES.md。
+本包含 FreeRDP/FFmpeg/OpenSSL 等运行时 DLL，各自遵循其许可。其中 **FFmpeg 为
+GPLv3 构建**（gyan.dev `9.1-full_build`）：包内随附 `LICENSE-GPLv3.txt` 与
+`COMPLIANCE.md`，后者给出对应源码（commit `74e4393595`）的获取方式与书面要约；
+不想受 GPLv3 约束可自建最小 LGPL 构建替换，步骤见 `COMPLIANCE.md` 第 6 节。

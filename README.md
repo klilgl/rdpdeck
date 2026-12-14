@@ -70,4 +70,6 @@ rdpdeck.agent / supervisor    代理宏 / 进程守护
 
 - 本项目源码：MIT（`LICENSE`）
 - 第三方组件许可：见 `NOTICES.md`（FreeRDP/FFmpeg/OpenSSL/Interception/RDPWrap 等）
-- **不随包分发**微软二进制（termsrv.dll/更新包）与第三方运行时 DLL。
+- **不随包分发**微软二进制（termsrv.dll/更新包）。源码仓库不提交任何二进制；
+  发布包随附的运行时 DLL 遵循各自许可，FFmpeg 为 GPLv3，详见 `NOTICES.md` 与
+  `COMPLIANCE.md`（对应源码与书面要约）。
