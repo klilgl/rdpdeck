@@ -28,20 +28,50 @@
 
 ## 安装 / 运行
 
+### 方式 A：直接用发布包（推荐，普通用户）
+
+1. 从 [Releases](https://github.com/klilgl/rdpdeck/releases) 下载 `RdpDeck-*-win-x64.zip`
+2. 解压（**保留 `native/runtime/`**，别只拷 exe）
+3. 安装 [VC++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+4. 安装 [RDPWrap](https://github.com/stascorp/rdpwrap)（多会话核心，ini 需匹配本机 termsrv）
+5. 安装 [Interception](https://github.com/oblitum/Interception)（输入隔离，可选但推荐，需重启）
+6. **右键 `RdpDeck.exe` → 以管理员身份运行**
+
+### 方式 B：从源码运行（开发者）
+
 ```powershell
-# 1) 获取第三方运行时 DLL
-pwsh -File scripts/fetch-deps.ps1
-# 2) 安装 VC++ Redistributable、RDPWrap、Interception（见脚本提示）
-# 3) 构建原生宿主（需 CMake + MSVC + FreeRDP 开发库）
-cmake -S native -B native/build
-cmake --build native/build --config Release
-# 4) 运行（源码方式，需要管理员）
-pwsh -File scripts/run-admin.ps1     # 弹 UAC，以管理员启动
-# 或者：普通终端里 python entry.py，然后在界面右上角点「以管理员重启」
-# 或者：在「管理员终端」里 cd 到仓库根，再 python entry.py
-# 或打包 exe
-pyinstaller RdpDeck.spec
+git clone https://github.com/klilgl/rdpdeck.git
+cd rdpdeck
+pwsh -File scripts/fetch-deps.ps1    # 取回预编译的 native/runtime（含 rdpdeck_host.dll）
+pwsh -File scripts/check-env.ps1     # 自检：缺什么、下一步做什么
+pwsh -File scripts/run-admin.ps1     # 以管理员启动（或 python entry.py 后点右上角「以管理员重启」）
 ```
+
+> **源码克隆不需要编译原生宿主**：`fetch-deps.ps1` 会下载固定版本的发布包并解出
+> 预编译的 `rdpdeck_host.dll` 与全部运行时 DLL。只有想改 `native/src/host.cpp` 时才需要
+> 方式 C。
+
+### 方式 C：自行编译原生宿主（需要 FreeRDP 开发树）
+
+```powershell
+cmake -S native -B native/build -DFREERDP_ROOT=C:/path/to/freerdp
+cmake --build native/build --config Release
+```
+
+`FREERDP_ROOT` 必须指向包含 `include/freerdp3`、`include/winpr3`、`lib` 的目录
+（也可用环境变量或 `CMAKE_PREFIX_PATH` 提供）。没提供时 CMake 会直接报错并给出指引，
+不会像旧版那样默认指向作者机器上的路径。
+
+### 源码克隆可用的后端
+
+| 后端 | 源码克隆 | 说明 |
+|---|---|---|
+| `native`（原生嵌入，推荐） | ✅ | `scripts/fetch-deps.ps1` 或方式 C |
+| `mstsc`（回退） | ✅ | Windows 自带，无需额外文件 |
+| `freerdp`（覆盖窗口） | ❌ | 需 `tools/freerdp/bin/sdl-freerdp.exe`，不在仓库 |
+| `activex` | ❌ | 需 `tools/RdpHost.exe`，不在仓库 |
+
+打包：`pyinstaller RdpDeck.spec`
 
 > 提权是硬要求：创建/注销会话、`schtasks`、`cmdkey`、RDPWrap 状态检查都要管理员权限。
 > 以普通权限启动时界面能打开，但登录会失败。

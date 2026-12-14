@@ -1,48 +1,78 @@
-# 获取第三方运行时依赖（不提交二进制，按需下载）。
-# 用法：右键“使用 PowerShell 运行”，或 pwsh -File scripts/fetch-deps.ps1
-# 需要：网络访问 GitHub；构建 host.dll 还需 CMake + MSVC。
-$ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
-$runtime = Join-Path $root 'native\runtime'
-New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+# Fetch the third-party runtime needed to run RdpDeck from a source checkout.
+#
+# The repository intentionally contains no binaries. This script downloads the
+# pinned release asset, which carries the complete native\runtime folder
+# (FreeRDP, FFmpeg, OpenSSL, zlib, VC++ runtime and the prebuilt rdpdeck_host.dll)
+# and copies it into native\runtime.
+#
+# Usage:
+#   pwsh -File scripts\fetch-deps.ps1
+#   pwsh -File scripts\fetch-deps.ps1 -Force      # refresh an existing copy
+#
+# Note: to *build* native\rdpdeck_host.dll yourself you need the FreeRDP
+# development tree; see README (source build). This script only provides the
+# prebuilt runtime so a checkout can actually run.
+#
+# This file is ASCII-only on purpose: Windows PowerShell reads BOM-less scripts
+# as ANSI, and non-ASCII comments then break the parser. That is exactly what
+# broke the previous version of this script.
 
-Write-Host '=== 1) FreeRDP Windows 运行时（含 FreeRDP/FFmpeg/OpenSSL/zlib DLL）==='
-# FreeRDP 官方 Windows 构建随带 freerdp/winpr + ffmpeg + openssl + zlib。
-# 从 GitHub releases 取最新 Windows x64 资产。
-try {
-    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/FreeRDP/FreeRDP/releases/latest' -UseBasicParsing
-    $asset = $rel.assets | Where-Object { $_.name -match 'Windows' -and $_.name -match 'x64' -and $_.name -match '\.zip$' } | Select-Object -First 1
-    if (-not $asset) {
-        Write-Warning '未在最新 release 找到 Windows x64 zip。请手动到 https://github.com/FreeRDP/FreeRDP/releases 下载 Windows 构建，把 bin 下 DLL 解压到 native/runtime。'
-    } else {
-        $zip = Join-Path $env:TEMP $asset.name
-        Write-Host "下载 $($asset.name) ..."
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
-        $tmp = Join-Path $env:TEMP 'freerdp-extract'
-        Expand-Archive $zip -DestinationPath $tmp -Force
-        Get-ChildItem $tmp -Recurse -Filter '*.dll' | Where-Object { $_.Name -match 'freerdp|winpr|avcodec|avformat|avutil|swscale|swresample|libcrypto|libssl|zlib' } | ForEach-Object {
-            Copy-Item $_.FullName $runtime -Force
-        }
-        Write-Host "已复制 DLL 到 $runtime"
-    }
-} catch {
-    Write-Warning "FreeRDP 下载失败：$($_.Exception.Message)。可手动下载 Windows 构建解压 DLL 到 native/runtime。"
+param([switch]$Force)
+
+$ErrorActionPreference = 'Stop'
+
+$root = Split-Path -Parent $PSScriptRoot
+$runtime = Join-Path $root 'native\runtime'
+
+# Pinned artifact: bump together with __version__ / release notes.
+$Release = 'v2.0.1'
+$Asset = 'RdpDeck-2.0.1-win-x64.zip'
+$Sha256 = '9d518531a579597fdea346701540948f730997912feaf18f6ce6fdd4a2b89d73'
+$Url = "https://github.com/klilgl/rdpdeck/releases/download/$Release/$Asset"
+
+$hostDll = Join-Path $runtime 'rdpdeck_host.dll'
+if ((Test-Path $hostDll) -and (-not $Force)) {
+    Write-Host "native\runtime already populated (use -Force to refresh)."
+    exit 0
 }
 
-Write-Host ''
-Write-Host '=== 2) Microsoft VC++ 运行时 ==='
-Write-Host '请安装官方 Visual C++ Redistributable (x64)：https://aka.ms/vs/17/release/vc_redist.x64.exe'
-Write-Host '（不建议随包分发 msvcp140/vcruntime140 等 DLL。）'
+Write-Host "Downloading $Asset ($Release) ..."
+$zip = Join-Path $env:TEMP $Asset
+try {
+    Invoke-WebRequest -Uri $Url -OutFile $zip -UseBasicParsing
+} catch {
+    throw "Download failed: $($_.Exception.Message)`nGet it manually: $Url  then copy 'RdpDeck\native\runtime' into this repo."
+}
 
-Write-Host ''
-Write-Host '=== 3) 构建原生宿主 rdpdeck_host.dll ==='
-Write-Host '需要 CMake + MSVC + FreeRDP 开发库。参考 native/CMakeLists.txt：'
-Write-Host '  cmake -S native -B native/build -DCMAKE_PREFIX_PATH=<FreeRDP-devel>'
-Write-Host '  cmake --build native/build --config Release'
-Write-Host '产物 rdpdeck_host.dll 放入 native/runtime。'
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+if ($hash -ne $Sha256) {
+    throw "SHA256 mismatch for $Asset`n  got      $hash`n  expected $Sha256"
+}
 
-Write-Host ''
-Write-Host '=== 4) 用户侧另行安装（不在本仓库）==='
-Write-Host '  - RDPWrap（多会话）：https://github.com/stascorp/rdpwrap  （注意 EULA，自担风险）'
-Write-Host '  - Interception（输入隔离驱动）：https://github.com/oblitum/Interception'
-Write-Host '完成。'
+$tmp = Join-Path $env:TEMP ('rdpdeck-deps-' + [guid]::NewGuid().ToString('N'))
+try {
+    Expand-Archive -Path $zip -DestinationPath $tmp -Force
+    $src = Join-Path $tmp 'RdpDeck\native\runtime'
+    if (-not (Test-Path $src)) {
+        throw "Unexpected archive layout: $src not found."
+    }
+    New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+    # Destination already exists, so this preserves subdirectories (ossl-modules).
+    Copy-Item -Path (Join-Path $src '*') -Destination $runtime -Recurse -Force
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $zip -Force -ErrorAction SilentlyContinue
+}
+
+$count = (Get-ChildItem $runtime -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+Write-Host ""
+Write-Host "Done. native\runtime now has $count files."
+if (-not (Test-Path (Join-Path $runtime 'ossl-modules\legacy.dll'))) {
+    Write-Warning "ossl-modules\legacy.dll is missing; OpenSSL legacy provider will be unavailable."
+}
+
+Write-Host ""
+Write-Host "Next steps:"
+Write-Host "  1) python -m rdpdeck env         # environment self-check"
+Write-Host "  2) pwsh -File scripts\check-env.ps1"
+Write-Host "  3) run elevated: pwsh -File scripts\run-admin.ps1"
