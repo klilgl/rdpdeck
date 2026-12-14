@@ -6,7 +6,7 @@
 
 > ⚠️ **免责声明**：本项目依赖 [RDPWrap](https://github.com/stascorp/rdpwrap) 在客户端
 > Windows 上启用多会话，这会修改微软 `termsrv.dll` 的行为，**可能违反 Microsoft EULA**。
-> 请自行评估合规性，**使用风险自负**。本项目按 MIT 提供，不含任何担保。
+> 请自行评估合规性，**使用风险自负**。本项目按 GPLv3 提供，不含任何担保。
 
 ## 功能
 
@@ -73,7 +73,10 @@ rdpdeck.agent / supervisor    代理宏 / 进程守护
 
 ## 许可
 
-- 本项目源码：MIT（`LICENSE`）
+- 本项目源码：**GNU GPLv3**（`LICENSE`）。可自由使用、修改、再分发，
+  但**衍生作品必须以同样许可开源**；闭源分发需另行获得作者授权。
+- 2.0.0 及更早的版本曾以 MIT 发布，已获得的副本仍可按 MIT 使用（不可撤回）；
+  2.0.1 起适用 GPLv3。
 - 第三方组件许可：见 `NOTICES.md`（FreeRDP/FFmpeg/OpenSSL/Interception/RDPWrap 等）
 - **不随包分发**微软二进制（termsrv.dll/更新包）。源码仓库不提交任何二进制；
   发布包随附的运行时 DLL 遵循各自许可，FFmpeg 为 GPLv3，详见 `NOTICES.md` 与

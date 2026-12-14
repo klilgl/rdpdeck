@@ -1,15 +1,28 @@
-# RdpDeck 2.0.0 (Windows x64)
+# RdpDeck 2.0.1 (Windows x64)
 
 在 Windows 客户端版（Home/Pro）上管理**多个隔离的远程桌面子系统**：每个子系统是独立的
 Windows 会话/账号，画面嵌入主界面，输入相互隔离。适合"主机办公的同时，在子系统里跑
 游戏 / 挂机 / 测试"。
 
+> 2.0.1 在 2.0.0 的基础上**只改了许可证**，功能与 2.0.0 完全相同。
+>
 > 这是 2.0 线的**第一个正式版**（此前为 2.0 beta）。
 > 从 beta 升级：程序首次启动会把 `C:\ProgramData\RdpDeckBeta\config.json`
 > 与 `scripts/` 自动迁移到 `C:\ProgramData\RdpDeck\`，子系统与密码不会丢。
 
+## ⚖️ 许可证变更（2.0.1）
+
+**源码许可由 MIT 改为 GNU GPLv3。**
+
+- 你可以继续自由使用、修改、再分发。
+- 但**衍生作品必须以同样许可（GPLv3）开源**——不能拿本项目的代码做成闭源产品分发。
+- 收费本身仍然允许；GPLv3 限制的是"闭源"，不是"赚钱"。
+- **不可撤回**：已经按 MIT 发布的 2.0.0 及更早副本，收到它们的人可以永久按 MIT 使用。
+  本变更只约束 2.0.1 及之后的版本。
+- 如需闭源集成或商业授权，请联系作者另行协商。
+
 > ⚠️ **使用前必读**：本工具依赖 RDPWrap 启用多会话，会修改微软 `termsrv.dll` 行为，
-> **可能违反 Microsoft EULA，请自行评估合规性，使用风险自负**。软件按 MIT 提供，无任何担保。
+> **可能违反 Microsoft EULA，请自行评估合规性，使用风险自负**。软件按 GPLv3 提供，无任何担保。
 
 ## ✨ 功能
 
@@ -27,8 +40,7 @@ RdpDeck/
   native/runtime/        运行时 DLL（必须与 exe 同级保留！）
   INSTALL.md             详细安装说明
   README.md / docs/      文档与架构/已知问题分析
-  LICENSE / NOTICES.md   许可与第三方声明
-  LICENSE-GPLv3.txt      FFmpeg(GPLv3) 许可证全文
+  LICENSE / NOTICES.md   许可（GPLv3 全文）与第三方声明
   COMPLIANCE.md          FFmpeg 对应源码获取方式与书面要约
 ```
 
@@ -81,10 +93,10 @@ RdpDeck/
 
 ## 📄 许可
 
-- 源码：MIT
+- 源码：**GNU GPLv3**（`LICENSE`）
 - 第三方运行时（FreeRDP/FFmpeg/OpenSSL 等）遵循各自许可，见 `NOTICES.md`
-- **FFmpeg 为 GPLv3 构建**（gyan.dev `9.1-full_build`）：随包附
-  `LICENSE-GPLv3.txt` 全文；`COMPLIANCE.md` 给出对应源码
+- **FFmpeg 为 GPLv3 构建**（gyan.dev `9.1-full_build`）：随包附 `LICENSE`
+  （GPLv3 全文）；`COMPLIANCE.md` 给出对应源码
   （commit `74e4393595cf2b5857f0da925c4e0dd74ea306e5`，官方 tarball
   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz）与 GPLv3 §6b 书面要约
 - 不含微软二进制（termsrv.dll / 更新包）

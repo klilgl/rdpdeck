@@ -62,8 +62,9 @@
   `schtasks /delete /f /tn RdpDeck_Agent_<账号>` 与 `schtasks /delete /f /tn RdpDeck_App_<账号>`。
 
 ## 许可
-源码 MIT（LICENSE）；第三方组件见 NOTICES.md。
+源码 **GNU GPLv3**（LICENSE）；第三方组件见 NOTICES.md。
+你可以自由使用、修改、再分发，但衍生作品必须以同样许可开源；闭源分发需作者另行授权。
 本包含 FreeRDP/FFmpeg/OpenSSL 等运行时 DLL，各自遵循其许可。其中 **FFmpeg 为
-GPLv3 构建**（gyan.dev `9.1-full_build`）：包内随附 `LICENSE-GPLv3.txt` 与
+GPLv3 构建**（gyan.dev `9.1-full_build`）：包内随附 `LICENSE`（GPLv3 全文）与
 `COMPLIANCE.md`，后者给出对应源码（commit `74e4393595`）的获取方式与书面要约；
 不想受 GPLv3 约束可自建最小 LGPL 构建替换，步骤见 `COMPLIANCE.md` 第 6 节。

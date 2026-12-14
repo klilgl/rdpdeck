@@ -4,9 +4,9 @@
 DLL 的许可状况，以及分发者（本项目的发布者）履行的 GPLv3 义务。源码仓库本身
 **不包含**这些二进制（见 `.gitignore`）。
 
-RdpDeck 自有代码仍然是 **MIT**（`LICENSE`）。GPLv3 只覆盖随包分发的 FFmpeg
-二进制及其对应源码，不改变 RdpDeck 源码的许可；两者只是并列放入同一个发布包
-（GPLv3 §5 末段 "aggregate" 条款）。
+RdpDeck 自有代码**自 2.0.1 起也是 GPLv3**（`LICENSE`），与随包分发的 FFmpeg
+二进制许可一致，因此整个发布包在许可上是一个统一的 GPLv3 作品，不存在许可冲突。
+（2.0.0 及更早版本曾以 MIT 发布，那些已发布的副本仍按 MIT 有效。）
 
 ---
 
@@ -79,7 +79,7 @@ full 构建静态链接了 libx264、libx265 等 GPL 外部库。这些库的源
 
 ## 4. 许可证全文
 
-GPLv3 全文随本仓库与发布包提供：`LICENSE-GPLv3.txt`
+GPLv3 全文随本仓库与发布包提供：`LICENSE`
 （原始来源 <https://www.gnu.org/licenses/gpl-3.0.txt>，逐字复制未经修改）。
 
 ---
@@ -88,10 +88,10 @@ GPLv3 全文随本仓库与发布包提供：`LICENSE-GPLv3.txt`
 
 - 你可以再分发这些 FFmpeg DLL，但必须同样遵守 GPLv3：随附许可证全文，并提供
   或书面承诺提供对应源码。
-- RdpDeck 自有代码（MIT）与 FFmpeg（GPLv3）是两个独立的作品；把 RdpDeck 的
-  MIT 代码与这些 DLL 一起分发时，MIT 部分**不会**被 GPLv3 传染（§5 aggregate）。
-  但若你把 RdpDeck 源码与 FFmpeg 静态链接成一个单一二进制，则该二进制整体受
-  GPLv3 约束。
+- RdpDeck 自有代码与随包 FFmpeg 现在同为 GPLv3：无论并列分发还是静态链接成一个
+  二进制，整体都按 GPLv3 处理，衍生分发必须开源。
+- 若你只想拿走 RdpDeck 的部分代码到自己项目：因为是 GPLv3，你的项目也需要以
+  GPLv3（或兼容许可）开源；如需闭源使用，请联系作者协商授权。
 - 本项目**不随包分发**任何微软二进制（`termsrv.dll`、Windows 更新包）。
 
 ---

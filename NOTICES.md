@@ -1,6 +1,7 @@
 # Third-Party Notices
 
-RdpDeck's own source code is licensed under the MIT License (see `LICENSE`).
+RdpDeck's own source code is licensed under the **GNU GPLv3** (see `LICENSE`).
+Derivative works distributed to others must be licensed under the same terms.
 It depends on the following third-party components. **None of these binaries
 are committed to this repository** — obtain them via `scripts/fetch-deps.ps1`
 or your package manager, and respect their licenses. Release packages (zip) do
@@ -20,7 +21,7 @@ out in `COMPLIANCE.md`.
 - Project: https://ffmpeg.org/
 - Provides: `avcodec-*`, `avformat-*`, `avutil-*`, `swscale-*`, `swresample-*`
 - Used by FreeRDP for codec handling. Because the shipped build is GPLv3, the
-  release package also ships `LICENSE-GPLv3.txt` and `COMPLIANCE.md`, which give
+  release package also ships `LICENSE` (GPLv3 text) and `COMPLIANCE.md`, which give
   the corresponding source (commit `74e4393595`) and a written offer (GPLv3 §6b).
 - If you rebuild a decoder-only FFmpeg (`--disable-everything`, no x264/x265),
   that build is LGPL 2.1+ — update this notice and `COMPLIANCE.md` accordingly.
