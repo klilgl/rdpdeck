@@ -13,6 +13,7 @@ from ctypes import wintypes as wt
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import ClassVar
 
 APP = "RdpDeck"
 DEFAULT_WIDTH = 1280
@@ -249,6 +250,10 @@ class Subsystem:
 
 @dataclass
 class Config:
+    # 最近一次 load() 的失败原因（空串 = 读取正常）。不是配置字段，不参与序列化；
+    # 界面据此判断"要不要用读到的空配置替换现有列表"。
+    load_error: ClassVar[str] = ""
+
     version: int = 1
     subsystems: list[Subsystem] = field(default_factory=list)
     hotkey: str = "F9"
@@ -342,9 +347,13 @@ class Config:
     @classmethod
     def load(cls, path: Path | None = None) -> "Config":
         target = Path(path) if path else config_path()
+        cls.load_error = ""
         try:
             raw = json.loads(target.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            # 记下失败原因：调用方据此决定"保留当前配置"而不是把手里的列表
+            # 换成空配置（否则下一次 save 会把磁盘上的子系统整体清空）。
+            cls.load_error = str(exc) or exc.__class__.__name__
             return cls()
         subs = [Subsystem.from_dict(item) for item in raw.get("subsystems", [])]
         cfg = cls(version=int(raw.get("version", 1)), subsystems=subs,

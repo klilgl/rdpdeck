@@ -109,6 +109,11 @@ class App(tk.Tk):
 
         self.cfg = core.Config.load()
         self.log_queue: queue.Queue[str] = queue.Queue()
+        # 后台任务完成回调统一走队列：工作线程**不能**直接调 self.after，
+        # 主循环还没起来时（__init__ 里就发起过一次列表刷新）会抛 RuntimeError，
+        # 回调不执行 → refresh_list 的 _scanning 永远卡住 → 左侧列表再也不更新。
+        self._bg_results: queue.Queue = queue.Queue()
+        self._scan_started = 0.0
         self.log = GuiLog(self.log_queue.put)
         self._scanning = False
         self._preview_busy = False
@@ -130,6 +135,7 @@ class App(tk.Tk):
 
         self._build()
         self._normalize_clients()
+        self._drain_bg()
         self.after(1000, self._embed_tick)
         self.after(1500, self._info_tick)
         self._poll_log()
@@ -660,11 +666,18 @@ class App(tk.Tk):
                 self.log_text.configure(state="disabled")
         except queue.Empty:
             pass
-        self.after(120, self._poll_log)
+        finally:
+            # 重调度必须放在 finally：回调里一旦抛异常，这条链就永久停了
+            # （日志不再上屏、列表不再刷新）。
+            self.after(120, self._poll_log)
 
     def _auto_refresh(self) -> None:
-        self.refresh_list()
-        self.after(3000, self._auto_refresh)
+        try:
+            self.refresh_list()
+        except Exception as exc:  # noqa: BLE001
+            self.log.error(f"刷新列表失败：{exc}")
+        finally:
+            self.after(3000, self._auto_refresh)
 
     def selected(self) -> core.Subsystem | None:
         selection = self.tree.selection()
@@ -680,9 +693,25 @@ class App(tk.Tk):
                 self.log.error(f"{exc}")
                 result = None
             if done:
-                self.after(0, lambda: done(result))
+                # 不能从工作线程直接调 self.after（见 __init__ 的说明），
+                # 统一投递给主线程的 _drain_bg 消费。
+                self._bg_results.put((done, result))
 
         threading.Thread(target=runner, daemon=True).start()
+
+    def _drain_bg(self) -> None:
+        """主线程消费后台任务的结果（替代跨线程 self.after）。"""
+        try:
+            while True:
+                callback, result = self._bg_results.get_nowait()
+                try:
+                    callback(result)
+                except Exception as exc:  # noqa: BLE001
+                    self.log.error(f"界面更新失败：{exc}")
+        except queue.Empty:
+            pass
+        finally:
+            self.after(50, self._drain_bg)
 
     def _session(self, sub: core.Subsystem) -> int | None:
         row = self._rows.get(sub.id)
@@ -782,48 +811,66 @@ class App(tk.Tk):
 
     # ---------------------------------------------------------------- 列表
 
-    def refresh_list(self) -> None:
-        if self._scanning:
-            return
+    def refresh_list(self, force: bool = False) -> None:
+        now = time.time()
+        if self._scanning and not force:
+            # 自愈：正常一轮扫描（几次 WTS 查询）远不到 20 秒。超过这个时间
+            # 说明回调丢了（旧版跨线程 after 失败的后果），别再让列表永久停更。
+            if now - self._scan_started < 20:
+                return
+            self.log.warn("上一次列表扫描超时，重新扫描")
         self._scanning = True
-        self.cfg = core.Config.load()
+        self._scan_started = now
+        loaded = core.Config.load()
+        if core.Config.load_error:
+            # 读盘失败时不要用空配置替换现有列表：否则随后任何 save 都会把
+            # 磁盘上的子系统整体清空（历史 bug：「配置一夜清空」）。
+            self.log.error(f"读取配置失败（{core.Config.load_error}），保留当前列表")
+        else:
+            self.cfg = loaded
 
         def work():
             rows = []
             for sub in self.cfg.subsystems:
                 session = launcher.session_for(sub)
                 sid = session["id"] if session else None
-                pid = win32.find_in_session(sub.watch_exe, sid) if (sid and sub.watch_exe) else None
+                try:
+                    pid = (win32.find_in_session(sub.watch_exe, sid)
+                           if (sid and sub.watch_exe) else None)
+                except Exception:  # noqa: BLE001
+                    pid = None
                 rows.append((sub, sid, pid))
             return rows
 
         def done(rows):
             self._scanning = False
-            if rows is None:
-                return
-            selected = self.tree.selection()
-            self.tree.delete(*self.tree.get_children())
-            self._rows = {sub.id: (sub, sid, pid) for sub, sid, pid in rows}
-            for sub, sid, pid in rows:
-                if sid is None:
-                    state, tag = "未登录", "offline"
-                elif pid:
-                    state, tag = f"已登录 · 运行中（#{sid}）", "running"
-                else:
-                    state, tag = f"已登录 · 空闲（#{sid}）", "idle"
-                self.tree.insert(
-                    "", "end", iid=str(sub.id),
-                    values=(f"{sub.name}    {state}",),
-                    tags=(tag,),
-                )
-            for item in selected:
-                if self.tree.exists(item):
-                    self.tree.selection_set(item)
-            if not self.tree.selection():
-                children = self.tree.get_children()
-                if children:
-                    self.tree.selection_set(children[0])
-            self._update_buttons()
+            try:
+                if rows is None:
+                    return
+                selected = self.tree.selection()
+                self.tree.delete(*self.tree.get_children())
+                self._rows = {sub.id: (sub, sid, pid) for sub, sid, pid in rows}
+                for sub, sid, pid in rows:
+                    if sid is None:
+                        state, tag = "未登录", "offline"
+                    elif pid:
+                        state, tag = f"已登录 · 运行中（#{sid}）", "running"
+                    else:
+                        state, tag = f"已登录 · 空闲（#{sid}）", "idle"
+                    self.tree.insert(
+                        "", "end", iid=str(sub.id),
+                        values=(f"{sub.name}    {state}",),
+                        tags=(tag,),
+                    )
+                for item in selected:
+                    if self.tree.exists(item):
+                        self.tree.selection_set(item)
+                if not self.tree.selection():
+                    children = self.tree.get_children()
+                    if children:
+                        self.tree.selection_set(children[0])
+            finally:
+                self._update_buttons()
 
         self._run_bg(work, done)
 
@@ -865,8 +912,12 @@ class App(tk.Tk):
         self._run_bg(work, done)
 
     def _preview_tick(self) -> None:
-        self.refresh_preview()
-        self.after(2000, self._preview_tick)
+        try:
+            self.refresh_preview()
+        except Exception as exc:  # noqa: BLE001
+            self.log.error(f"刷新预览失败：{exc}")
+        finally:
+            self.after(2000, self._preview_tick)
 
     # ---------------------------------------------------------------- 动作
 
@@ -1736,8 +1787,10 @@ class App(tk.Tk):
         dialog = SubsystemDialog(self)
         self.wait_window(dialog)
         if dialog.result:
-            self.cfg = core.Config.load()
-            self.refresh_list()
+            # 交给 refresh_list 自己重新读盘：它会在读盘失败时保留现有列表，
+            # 这里先赋值反而会把失败结果（空配置）灌进来。
+            # 强制刷新：添加/删除这种用户主动动作不能被"正在扫描"吃掉。
+            self.refresh_list(force=True)
 
     def on_remove(self) -> None:
         sub = self.selected()
@@ -1748,7 +1801,7 @@ class App(tk.Tk):
         self.cfg.subsystems = [s for s in self.cfg.subsystems if s.id != sub.id]
         self.cfg.save()
         self.log.info(f"已删除 {sub.name}")
-        self.refresh_list()
+        self.refresh_list(force=True)
 
     def on_click_tool(self) -> None:
         sub = self.selected()
