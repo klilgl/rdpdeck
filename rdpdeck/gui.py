@@ -2671,12 +2671,16 @@ class ClickDialog(tk.Toplevel):
 
 
 def run() -> int:
+    # 从测试版目录升级上来时先把配置搬过来，否则看起来像"子系统全没了"
+    migrated = core.migrate_legacy_data()
     try:
         crash = open(core.data_dir() / "gui-crash.log", "a", buffering=1, encoding="utf-8")
         faulthandler.enable(crash)
     except OSError:
         pass
     app = App()
+    if migrated:
+        app.log.ok(migrated)
     app.mainloop()
     return 0
 

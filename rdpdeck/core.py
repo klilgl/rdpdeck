@@ -9,6 +9,7 @@ import base64
 import ctypes
 import json
 import os
+import shutil
 from ctypes import wintypes as wt
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -21,10 +22,13 @@ DEFAULT_HEIGHT = 720
 
 
 def _data_dir_name() -> str:
-    """配置/日志目录名。beta 版用独立目录，与稳定版 2.0 隔离，互不污染。
+    """配置/日志目录名。带 beta 的版本号用独立目录，与稳定版隔离，互不污染。
 
     只隔离 data_dir（配置/日志）；public_dir（运行库/agent/kvm）仍共用，
     因为两版原生 DLL 完全相同，且不会同时运行。
+
+    2.0.0 起版本号不再含 beta，正式版目录是 RdpDeck；
+    从测试版升级上来时由 migrate_legacy_data() 把配置搬过去。
     """
     try:
         from . import __version__
@@ -33,6 +37,42 @@ def _data_dir_name() -> str:
     except Exception:  # noqa: BLE001
         pass
     return APP
+
+
+LEGACY_DATA_DIRS = (APP + "Beta",)
+
+
+def migrate_legacy_data() -> str:
+    """把测试版数据目录（RdpDeckBeta）里的配置/脚本迁到正式版目录。
+
+    版本号去掉 beta 后目录名会从 RdpDeckBeta 变成 RdpDeck：不迁移的话，
+    用户升级后会看到「子系统全没了」（配置还在旧目录里）。
+    只在目标目录还没有 config.json 时执行，返回迁移说明（空串 = 无需迁移）。
+    """
+    target = data_dir()
+    if (target / "config.json").exists():
+        return ""
+    base = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+    for name in LEGACY_DATA_DIRS:
+        legacy = base / name
+        source = legacy / "config.json"
+        if not source.exists():
+            continue
+        moved: list[str] = []
+        try:
+            shutil.copy2(source, target / "config.json")
+            moved.append("config.json")
+        except OSError:
+            continue
+        scripts = legacy / "scripts"
+        if scripts.is_dir() and not (target / "scripts").exists():
+            try:
+                shutil.copytree(scripts, target / "scripts")
+                moved.append("scripts/")
+            except OSError:
+                pass
+        return f"已从测试版目录迁移 {', '.join(moved)}：{legacy} → {target}"
+    return ""
 
 
 # ---------------------------------------------------------------- 路径
@@ -45,7 +85,8 @@ def _ensure(path: Path) -> Path:
 def data_dir() -> Path:
     """配置与日志目录：优先 ProgramData，没有权限时退到 LocalAppData。
 
-    beta 版落在 RdpDeckBeta，与稳定版隔离（见 _data_dir_name）。
+    带 beta 的版本号落在 RdpDeckBeta；2.0.0 起是 RdpDeck（见 _data_dir_name），
+    升级时由 migrate_legacy_data() 把旧目录的配置搬过来。
     """
     custom = os.environ.get("RDPDECK_HOME")
     if custom:

@@ -400,6 +400,9 @@ def _setup_console() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _setup_console()
+    migrated = core.migrate_legacy_data()
+    if migrated:
+        print(f"[+] {migrated}")
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)

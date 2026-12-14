@@ -22,7 +22,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='RdpDeck-2.0beta',
+    name='RdpDeck-2.0',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
