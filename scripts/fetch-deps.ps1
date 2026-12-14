@@ -25,9 +25,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $runtime = Join-Path $root 'native\runtime'
 
 # Pinned artifact: bump together with __version__ / release notes.
-$Release = 'v2.0.1'
-$Asset = 'RdpDeck-2.0.1-win-x64.zip'
-$Sha256 = '9d518531a579597fdea346701540948f730997912feaf18f6ce6fdd4a2b89d73'
+$Release = 'v2.0.2'
+$Asset = 'RdpDeck-2.0.2-win-x64.zip'
+$Sha256 = 'fa82808859e385250e9a4701df314b65cbe7b715c2a7eead7a8e443a9f063b9a'
 $Url = "https://github.com/klilgl/rdpdeck/releases/download/$Release/$Asset"
 
 $hostDll = Join-Path $runtime 'rdpdeck_host.dll'
