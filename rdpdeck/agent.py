@@ -14,11 +14,12 @@ import random
 import secrets
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
-from . import core, win32
+from . import __version__, core, win32
 
 NO_WINDOW = 0x08000000
 
@@ -33,7 +34,10 @@ class Agent:
         self.loop_stop = threading.Event()
         self.loop_thread = None
         self.interception = None
+        self._mouse_retry_at = 0.0
         self.keyboard = None
+        self.play_stats: dict = {"clicks": 0, "clicked": 0, "sendinput_ok": 0,
+                                 "failed": 0, "error": ""}
         self.play_stop = threading.Event()
         self.play_thread = None
         self.watch_name = ""
@@ -59,6 +63,9 @@ class Agent:
             "session": self.session,
             "user": getpass.getuser(),
             "started": self.started,
+            # 便于排查"代理是不是旧版本/旧打包 exe"：源码运行与打包运行要能区分
+            "version": __version__,
+            "frozen": bool(getattr(sys, "frozen", False)),
         }
         tmp = self.info_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -73,11 +80,20 @@ class Agent:
     # -- 命令 ---------------------------------------------------------
 
     def _mouse(self):
-        """优先用 Interception 打本会话的 RDP 虚拟鼠标；不可用返回 None。"""
-        if self.interception is None:
+        """优先用 Interception 打本会话的 RDP 虚拟鼠标；不可用返回 None。
+
+        失败结果只缓存 10 秒：驱动被重装或会话重连后能自动恢复，不必重启代理。
+        """
+        if self.interception is None or (
+                self.interception is False and time.time() - self._mouse_retry_at > 10):
+            self._mouse_retry_at = time.time()
             try:
                 mouse = win32.InterceptionMouse()
-                self.interception = mouse if mouse.available else False
+                if mouse.available:
+                    self.interception = mouse
+                else:
+                    mouse.close()
+                    self.interception = False
             except Exception:  # noqa: BLE001
                 self.interception = False
         return self.interception or None
@@ -131,6 +147,8 @@ class Agent:
     def _start_play(self, steps: list, jitter: int, delay_min: int, delay_max: int,
                     once: bool = False) -> None:
         self._stop_play()
+        self.play_stats = {"clicks": 0, "clicked": 0, "sendinput_ok": 0,
+                           "failed": 0, "error": ""}
         # 同上：事件由线程闭包持有，否则重下 play 会叠出多个点击线程
         # （游戏里表现为双倍/多倍点击）。
         stop = threading.Event()
@@ -162,8 +180,22 @@ class Agent:
                         else:
                             px, py = bx, by
                         button = str(step.get("button", "left"))
-                        if mouse is None or not mouse.click(px, py, button):
-                            win32.click_at(px, py, button)
+                        # 逐次记录结果：以前失败是静默的，界面只说"运行中"，
+                        # 实际一次都没点出去。现在由 play_status 回传计数。
+                        self.play_stats["clicks"] += 1
+                        if mouse is not None and mouse.click(px, py, button):
+                            self.play_stats["clicked"] += 1
+                        elif win32.click_at(px, py, button):
+                            # 退回 SendInput：普通窗口有效，用原始输入的游戏通常忽略
+                            self.play_stats["sendinput_ok"] += 1
+                            if not self.play_stats["error"]:
+                                self.play_stats["error"] = (
+                                    getattr(mouse, "last_error", "") or "interception click failed")
+                        else:
+                            self.play_stats["failed"] += 1
+                            if not self.play_stats["error"]:
+                                self.play_stats["error"] = (
+                                    getattr(mouse, "last_error", "") or "click_at failed")
                     elif kind == "key":
                         vk = int(step.get("vk", 0))
                         down = bool(step.get("down"))
@@ -358,6 +390,10 @@ class Agent:
         if cmd == "stop_play":
             self._stop_play()
             return {"ok": True}
+        if cmd == "play_status":
+            return {"ok": True, **self.play_stats,
+                    "running": bool(self.play_thread and self.play_thread.is_alive()),
+                    "mouse": bool(self._mouse()), "keyboard": bool(self._keyboard())}
         if cmd == "play":
             once = bool(request.get("once", False))
             self._start_play(
@@ -376,6 +412,12 @@ class Agent:
             self._stop_play()
             self._stop_loop()
             self.running = False
+            for handle in (self.interception, self.keyboard):
+                if handle:
+                    try:
+                        handle.close()
+                    except Exception:  # noqa: BLE001
+                        pass
             return {"ok": True}
         return {"ok": False, "error": f"未知命令：{cmd}"}
 

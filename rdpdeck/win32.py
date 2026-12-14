@@ -1380,6 +1380,7 @@ INTERCEPTION_DLL = r"C:\Users\Public\RdpDeck\interception.dll"
 
 MOUSE_MOVE_RELATIVE = 0x000
 MOUSE_MOVE_ABSOLUTE = 0x001
+MOUSE_VIRTUAL_DESKTOP = 0x002
 MOUSE_LEFT_DOWN = 0x001
 MOUSE_LEFT_UP = 0x002
 MOUSE_RIGHT_DOWN = 0x004
@@ -1433,6 +1434,10 @@ class InterceptionMouse:
         self._ctx = self._dll.interception_create_context()
         self.device = 0
         self.hardware_id = ""
+        self.last_error = ""
+        self.moves_absolute = 0
+        self.moves_relative = 0
+        self.moves_forced = 0
         if self._ctx:
             self._pick_device()
 
@@ -1456,6 +1461,15 @@ class InterceptionMouse:
     def _send(self, flags: int, state: int, x: int = 0, y: int = 0) -> int:
         stroke = _InterceptionStroke(state, flags, 0, int(x), int(y), 0)
         return self._dll.interception_send(self._ctx, self.device, ctypes.byref(stroke), 1)
+
+    def close(self) -> None:
+        """释放驱动上下文。驱动上下文是有限资源，反复创建而不销毁会耗尽。"""
+        if self._ctx:
+            try:
+                self._dll.interception_destroy_context(self._ctx)
+            except Exception:  # noqa: BLE001
+                pass
+            self._ctx = None
 
     @staticmethod
     def cursor() -> tuple[int, int]:
@@ -1482,14 +1496,63 @@ class InterceptionMouse:
             cx, cy = self.cursor()
             return abs(cx - x) <= tolerance + 1 and abs(cy - y) <= tolerance + 1
 
+    def move_absolute(self, x: int, y: int, tolerance: int = 2) -> bool:
+        """一次到位的绝对移动。
+
+        相对移动要经过系统的指针速度曲线，闭环收敛在远距离下常常用满 8 次
+        迭代仍然失败（误差按 0.4^n 衰减，1279px 需要 7~9 次），失败后原实现
+        会直接放弃这次点击。绝对坐标不经过加速度，一次就能落点。
+        """
+        with self._lock:
+            # 绝对坐标按**虚拟桌面**归一化（多显示器时才不会整体偏移）
+            vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+            vw, vh = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
+            if vw <= 1 or vh <= 1:          # 取不到就退回主屏
+                vx = vy = 0
+                vw = user32.GetSystemMetrics(0) or 1
+                vh = user32.GetSystemMetrics(1) or 1
+            nx = int(round((int(x) - vx) * 65535 / max(1, vw - 1)))
+            ny = int(round((int(y) - vy) * 65535 / max(1, vh - 1)))
+            nx = max(0, min(65535, nx))
+            ny = max(0, min(65535, ny))
+            rc = self._send(MOUSE_MOVE_ABSOLUTE | MOUSE_VIRTUAL_DESKTOP, 0, nx, ny)
+            time.sleep(0.05)
+            cx, cy = self.cursor()
+            ok = rc == 1 and abs(cx - x) <= tolerance and abs(cy - y) <= tolerance
+            if not ok:
+                self.last_error = f"absolute move sent={rc} cursor=({cx},{cy}) target=({x},{y})"
+            return ok
+
     def click(self, x: int, y: int, button: str = "left") -> bool:
-        if not self.available or not self.move_to(x, y):
+        """在 (x, y) 完成一次按下+抬起。
+
+        落点优先绝对移动（确定、不受加速度影响）；绝对不可用时退回相对闭环，
+        再不行用 SetCursorPos 强制定位。**移动失败也照样点击**——以前这里直接
+        return False，脚本就静默地一次都没点出去。
+        """
+        if not self.available:
+            self.last_error = "interception device unavailable"
             return False
+        self.last_error = ""
+        if self.move_absolute(x, y):
+            self.moves_absolute += 1
+        elif self.move_to(x, y, attempts=12):
+            self.moves_relative += 1
+        else:
+            user32.SetCursorPos(int(x), int(y))
+            time.sleep(0.03)
+            cx, cy = self.cursor()
+            if abs(cx - x) > 4 or abs(cy - y) > 4:
+                self.last_error = f"cursor stuck at ({cx},{cy}), target ({x},{y})"
+            self.moves_forced += 1
         down, up = _BUTTON_STATES.get(button, _BUTTON_STATES["left"])
         with self._lock:
-            self._send(MOUSE_MOVE_RELATIVE, down)
+            first = self._send(MOUSE_MOVE_RELATIVE, down)
             time.sleep(0.03)
-            self._send(MOUSE_MOVE_RELATIVE, up)
+            second = self._send(MOUSE_MOVE_RELATIVE, up)
+        if first != 1 or second != 1:
+            self.last_error = f"button send failed down={first} up={second}"
+            return False
         return True
 
 
@@ -1545,6 +1608,14 @@ class InterceptionKeyboard:
         self.hardware_id = ""
         if self._ctx:
             self._pick_device()
+
+    def close(self) -> None:
+        if self._ctx:
+            try:
+                self._dll.interception_destroy_context(self._ctx)
+            except Exception:  # noqa: BLE001
+                pass
+            self._ctx = None
 
     def _pick_device(self) -> None:
         buffer = ctypes.create_unicode_buffer(512)

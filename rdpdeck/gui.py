@@ -2165,16 +2165,20 @@ class ScriptDialog(tk.Toplevel):
         self.x_var = tk.StringVar(value=str(sub.width // 2))
         self.y_var = tk.StringVar(value=str(sub.height // 2))
         self.button_var = tk.StringVar(value="左键")
-        self.jitter_var = tk.StringVar(value="30")
+        # 默认不抖动：抖动是"点击位置随机偏移上限"，默认 30px 会让点击落在目标
+        # 之外（游戏里的小按钮尤其明显），看起来就是"点了没反应"。
+        self.jitter_var = tk.StringVar(value="0")
         self.delay_var = tk.StringVar(value="5")
         self.once_var = tk.BooleanVar(value=False)
+        self._poll_id = None
+        self._logged_failure = False
         ttk.Label(top, text="X").pack(side="left")
         ttk.Entry(top, textvariable=self.x_var, width=6).pack(side="left", padx=(4, 10))
         ttk.Label(top, text="Y").pack(side="left")
         ttk.Entry(top, textvariable=self.y_var, width=6).pack(side="left", padx=(4, 10))
         ttk.Combobox(top, textvariable=self.button_var, values=["左键", "右键", "中键"],
                      width=5, state="readonly").pack(side="left", padx=(0, 10))
-        ttk.Label(top, text="抖动").pack(side="left")
+        ttk.Label(top, text="抖动(px)").pack(side="left")
         ttk.Entry(top, textvariable=self.jitter_var, width=5).pack(side="left", padx=(4, 10))
         ttk.Label(top, text="随机延时±ms").pack(side="left")
         ttk.Entry(top, textvariable=self.delay_var, width=5).pack(side="left", padx=(4, 0))
@@ -2330,11 +2334,68 @@ class ScriptDialog(tk.Toplevel):
         mode = "一次性" if once else "循环"
         self.status.config(text=f"运行中（{mode} · 鼠标 {mouse} / 键盘 {keyboard}）")
         self.master.log.ok(f"脚本开始（{mode}）：{len(self.steps)} 步，鼠标 {mouse}，键盘 {keyboard}")
+        if mouse == "SendInput":
+            self.master.log.warn(
+                "Interception 不可用，点击会退回 SendInput：普通窗口有效，"
+                "使用原始输入的游戏可能忽略。请确认 C:\\Users\\Public\\RdpDeck\\interception.dll "
+                "存在且 Interception 驱动已安装。")
+        self._poll_tick()
 
     def stop(self) -> None:
+        if self._poll_id:
+            try:
+                self.after_cancel(self._poll_id)
+            except (RuntimeError, tk.TclError):
+                pass
+            self._poll_id = None
         launcher.agent_request(self.sid, {"cmd": "stop_play"})
         self.status.config(text="已停止")
         self.master.log.info("脚本已停止")
+
+    # -- 运行状态回读 -------------------------------------------------
+
+    def _poll_tick(self) -> None:
+        """每秒后台问一次代理：到底点出去几次、走的哪条通道。"""
+        threading.Thread(target=self._poll_worker, daemon=True).start()
+
+    def _poll_worker(self) -> None:
+        try:
+            reply = launcher.agent_request(self.sid, {"cmd": "play_status"}, timeout=2)
+        except Exception:  # noqa: BLE001
+            reply = None
+        try:
+            self.after(0, lambda: self._show_status(reply))
+        except (RuntimeError, tk.TclError):
+            pass
+
+    def _show_status(self, reply) -> None:
+        if reply and reply.get("ok"):
+            channel = "Interception" if reply.get("mouse") else "SendInput"
+            clicked = int(reply.get("clicked") or 0)
+            total = int(reply.get("clicks") or 0)
+            fallback = int(reply.get("sendinput_ok") or 0)
+            failed = int(reply.get("failed") or 0)
+            text = f"运行中 · {channel} · 已点 {clicked}/{total}"
+            if fallback:
+                text += f"（退回 SendInput {fallback}）"
+            if failed:
+                text += f" · 失败 {failed}"
+            error = str(reply.get("error") or "")
+            if error:
+                text += f" · {error}"
+            colour = "#1a6b1a" if not failed and not error else "#b06a00"
+            self.status.config(text=text, foreground=colour)
+            if failed and not self._logged_failure:
+                self._logged_failure = True
+                self.master.log.warn(f"脚本点击失败：{error or '未知原因'}")
+            if not reply.get("running"):
+                # 一次性脚本已跑完：停下来显示最终计数
+                self.status.config(text=text.replace("运行中", "已结束"), foreground=colour)
+                return
+        try:
+            self._poll_id = self.after(1000, self._poll_tick)
+        except (RuntimeError, tk.TclError):
+            self._poll_id = None
 
     def save(self) -> None:
         directory = core.data_dir() / "scripts"
@@ -2369,6 +2430,12 @@ class ScriptDialog(tk.Toplevel):
         self.master.log.ok(f"脚本已读取：{path}")
 
     def close(self) -> None:
+        if self._poll_id:
+            try:
+                self.after_cancel(self._poll_id)
+            except (RuntimeError, tk.TclError):
+                pass
+            self._poll_id = None
         try:
             launcher.agent_request(self.sid, {"cmd": "stop_play"})
         except Exception:  # noqa: BLE001

@@ -93,6 +93,12 @@ def _agent_cmd() -> list[str]:
         return [str(Path(sys.executable).resolve()), "agent"]
     pythonw = Path(sys.executable).with_name("pythonw.exe")
     exe = pythonw if pythonw.exists() else Path(sys.executable)
+    # 不能写 "-m rdpdeck"：计划任务的工作目录是 System32，那里导入不到本包，
+    # 代理会静默起不来（于是回落到更早留下的 agent.cmd / 旧 exe，跑的是旧代码）。
+    # 用 entry.py 的绝对路径，脚本自身目录会自动进 sys.path，与工作目录无关。
+    entry = ROOT / "entry.py"
+    if entry.exists():
+        return [str(exe), str(entry), "agent"]
     return [str(exe), "-m", "rdpdeck", "agent"]
 
 
