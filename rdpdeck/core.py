@@ -47,23 +47,56 @@ def migrate_legacy_data() -> str:
 
     版本号去掉 beta 后目录名会从 RdpDeckBeta 变成 RdpDeck：不迁移的话，
     用户升级后会看到「子系统全没了」（配置还在旧目录里）。
-    只在目标目录还没有 config.json 时执行，返回迁移说明（空串 = 无需迁移）。
+
+    注意**不能**只看"目标文件是否存在"：用户以前跑过更早的开发版时，
+    目标目录里会留一份很旧的 config.json，直接跳过会让他丢掉正在用的配置。
+    所以按修改时间取较新的一份，覆盖前先备份；写入用临时文件 + os.replace
+    保证原子性；迁移完成后把源文件改名，避免用户删掉新配置后旧配置"复活"。
+
+    返回一段说明（空串 = 无需迁移）。
     """
-    target = data_dir()
-    if (target / "config.json").exists():
+    if os.environ.get("RDPDECK_HOME"):
+        # 自定义数据目录：不去猜 ProgramData 里的旧目录（DPAPI 密码跨目录也解不开）
         return ""
+    target = data_dir()
+    target_cfg = target / "config.json"
     base = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
     for name in LEGACY_DATA_DIRS:
         legacy = base / name
         source = legacy / "config.json"
         if not source.exists():
             continue
+
+        if target_cfg.exists():
+            try:
+                newer = source.stat().st_mtime > target_cfg.stat().st_mtime
+            except OSError:
+                continue
+            if not newer:
+                return (f"检测到旧版数据目录 {legacy}，但当前配置更新，未迁移"
+                        f"（旧的 config.json 仍在原处）")
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = target / f"config.json.bak-{stamp}"
+            try:
+                shutil.copy2(target_cfg, backup)
+            except OSError as exc:
+                return f"迁移前备份现有配置失败：{exc}（未做任何改动）"
+        else:
+            backup = None
+
         moved: list[str] = []
+        tmp = target / "config.json.tmp"
         try:
-            shutil.copy2(source, target / "config.json")
+            shutil.copy2(source, tmp)
+            os.replace(tmp, target_cfg)          # 原子替换，避免读到半截 JSON
             moved.append("config.json")
-        except OSError:
-            continue
+        except OSError as exc:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return f"迁移配置失败：{exc}"
+
         scripts = legacy / "scripts"
         if scripts.is_dir() and not (target / "scripts").exists():
             try:
@@ -71,7 +104,17 @@ def migrate_legacy_data() -> str:
                 moved.append("scripts/")
             except OSError:
                 pass
-        return f"已从测试版目录迁移 {', '.join(moved)}：{legacy} → {target}"
+
+        # 源文件改名留痕：用户以后删掉新配置时，旧配置不会又"复活"
+        try:
+            source.rename(source.with_name(source.name + ".migrated"))
+        except OSError:
+            pass
+
+        note = f"已从旧版数据目录迁移 {', '.join(moved)}：{legacy} → {target}"
+        if backup is not None:
+            note += f"（原配置已备份为 {backup.name}）"
+        return note
     return ""
 
 
@@ -391,6 +434,10 @@ class Config:
         cls.load_error = ""
         try:
             raw = json.loads(target.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            # 首次运行 / 用户删掉配置：这是正常空配置，不是"读盘失败"，
+            # 否则界面会每 3 秒刷一条红色错误，而且后续 save 会被误拦。
+            return cls()
         except (OSError, ValueError) as exc:
             # 记下失败原因：调用方据此决定"保留当前配置"而不是把手里的列表
             # 换成空配置（否则下一次 save 会把磁盘上的子系统整体清空）。
@@ -411,6 +458,13 @@ class Config:
         return cfg
 
     def save(self, path: Path | None = None) -> None:
+        # 上一次读取失败时拒绝写入：调用方手里的很可能是空配置，
+        # 一写就会把磁盘上的子系统与密码全部抹掉（"配置一夜清空"）。
+        # 真要覆盖，用 RDPDECK_ALLOW_OVERWRITE=1 显式放行（例如手工修复后）。
+        if Config.load_error and not os.environ.get("RDPDECK_ALLOW_OVERWRITE"):
+            raise OSError(
+                f"上一次读取配置失败（{Config.load_error}），"
+                "为避免覆盖已有配置，本次写入已拒绝")
         target = Path(path) if path else config_path()
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")

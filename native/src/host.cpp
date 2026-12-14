@@ -30,8 +30,27 @@
 #include <freerdp/channels/rdpgfx.h>
 #include <freerdp/client/drdynvc.h>
 
-/* 我们对 FreeRDP 打的补丁：补发早到的动态通道事件（导出符号见 freerdp-client3.dll） */
-extern "C" FREERDP_API UINT freerdp_drdynvc_flush_pending(DrdynvcClientContext* context);
+/* 可选补丁：补发早到的动态通道事件。
+ *
+ * 这是对 FreeRDP 的一个小补丁（见 patches/freerdp-*-drdynvc-flush.patch），
+ * 因为上游没有这个接口。为了让**官方 FreeRDP** 也能编译、也能运行，这里不直接
+ * 链接该符号，而是运行时从 freerdp-client3.dll 解析：没打补丁就只有白屏风险，
+ * 不会链接失败。 */
+typedef UINT (*rdh_flush_pending_fn)(DrdynvcClientContext*);
+
+static rdh_flush_pending_fn rdh_resolve_flush_pending(void)
+{
+	static rdh_flush_pending_fn cached = NULL;
+	static LONG tried = 0;
+	if (InterlockedCompareExchange(&tried, 1, 0) == 0)
+	{
+		HMODULE module = GetModuleHandleW(L"freerdp-client3.dll");
+		if (module)
+			cached = (rdh_flush_pending_fn)(void*)GetProcAddress(
+			    module, "freerdp_drdynvc_flush_pending");
+	}
+	return cached;
+}
 
 
 #include <freerdp/input.h>
@@ -570,6 +589,11 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			if (h)
 			{
 				InterlockedIncrement(&h->c_msg_key);
+				/* 输入法正在处理这次按键：真正的字符会通过 WM_CHAR 到达。
+				 * 这里若把扫描码转发出去，远端会多收一次按键；而置上
+				 * pending_char_key 又会让 IME 提交的字符被当成"已发过"吞掉。 */
+				if (wp == VK_PROCESSKEY)
+					return 0;
 				UINT32 sc = ((lp >> 16) & 0xFF);
 				BOOL ext = (lp & (1 << 24)) != 0;
 				BOOL repeat = (lp & (1 << 30)) != 0;
@@ -631,6 +655,9 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			 * 否则光标被一直困在画面里，用户会以为程序卡住了。 */
 			if (h && InterlockedExchange(&h->cursor_clipped, 0))
 				ClipCursor(NULL);
+			/* 失焦时不会有对应的 KEYUP，残留的标记会吞掉下一个真实字符。 */
+			if (h)
+				InterlockedExchange(&h->pending_char_key, 0);
 			return 0;
 
 		case WM_ACTIVATE:
@@ -771,16 +798,26 @@ static DWORD WINAPI rdh_thread(LPVOID param)
 
 	/* 补发 rdpgfx 等动态通道在"回调尚未安装"时被缓存下来的 ChannelConnected 事件。
 	 * 没有这一步，gdi_graphics_pipeline_init 不会被调用，gfx 画面进不了主缓冲（整屏白）。
-	 * 依赖我们对 FreeRDP 打的补丁（freerdp-client3.dll 导出 freerdp_drdynvc_flush_pending）。 */
+	 * 这个能力来自我们对 FreeRDP 的补丁；没打补丁时运行时会解析失败（只告警，
+	 * 画面可能整屏白），但**编译不再依赖它**，官方 FreeRDP 也能构建。 */
 	{
 		DrdynvcClientContext* dvc =
 		    (DrdynvcClientContext*)freerdp_channels_get_static_channel_interface(
 		        h->ctx->channels, DRDYNVC_SVC_CHANNEL_NAME);
 		if (dvc)
 		{
-			const UINT rc = freerdp_drdynvc_flush_pending(dvc);
-			InterlockedExchange(&h->dvc_rc, (LONG)rc + 1);
-			rdh_log(h, 2, "flush pending channel events rc=%u", rc);
+			rdh_flush_pending_fn flush = rdh_resolve_flush_pending();
+			if (flush)
+			{
+				const UINT rc = flush(dvc);
+				InterlockedExchange(&h->dvc_rc, (LONG)rc + 1);
+				rdh_log(h, 2, "flush pending channel events rc=%u", rc);
+			}
+			else
+			{
+				InterlockedExchange(&h->dvc_rc, -1);
+				rdh_log(h, 3, "FreeRDP 未打 drdynvc-flush 补丁；早到的通道事件可能丢失（gfx 可能白屏）");
+			}
 		}
 		else
 		{
@@ -1219,12 +1256,18 @@ void rdh_frame_stats(void* handle, int* out)
 	int total = 0, nonwhite = 0;
 	UINT32 seen[256];
 	int seenCount = 0;
-	const size_t step = 16; /* 每 16 个像素采样一个 */
-	for (int y = 0; y < h->frame_h; y += 4)
+	/* 采样要克制：这个函数最坏每 500ms 被看门狗调一次，而 copy_frame 用的
+	 * 是同一把锁。旧的 720p 扫描约 1.4 万点 + 每点最多 256 次线性比较，
+	 * 会明显卡住解码线程。这里限制到 ~1200 点，判断"有画面/没画面"足够。 */
+	const size_t step = h->frame_w > 900 ? 32 : 16;
+	const int row_step = h->frame_h > 600 ? 8 : 4;
+	int budget = 1200;
+	for (int y = 0; y < h->frame_h && budget > 0; y += row_step)
 	{
 		const BYTE* row = h->frame + (size_t)y * h->frame_w * 4;
-		for (int x = 0; x < h->frame_w; x += (int)step)
+		for (int x = 0; x < h->frame_w && budget > 0; x += (int)step)
 		{
+			budget--;
 			UINT32 px;
 			memcpy(&px, row + (size_t)x * 4, 4);
 			total++;
@@ -1324,19 +1367,22 @@ void rdh_disconnect(void* handle)
 		rdh_log(h, 3, "RDP 线程 15s 内未退出（连接可能仍在阻塞）");
 }
 
-void rdh_destroy(void* handle)
+int rdh_destroy(void* handle)
 {
 	rdh_host* h = (rdh_host*)handle;
 	if (!h)
-		return;
+		return 0;
 	rdh_disconnect(h);
 
 	/* 线程没退出就绝不释放：宁可让这一次泄漏，也不能 free 掉一个还在跑的
 	 * 线程正在使用的 h/ctx/gdi。之前这里无条件释放，正是随机 0xc0000005 的来源。 */
-	if (!rdh_join_thread(h, 15000))
+	if (!rdh_join_thread(h, 5000))
 	{
 		rdh_log(h, 3, "RDP 线程仍未退出，跳过释放以避免 use-after-free");
-		return;
+		/* 返回 1：句柄**没有**被释放，调用方必须保留它，否则这个宿主
+		 * （窗口 + 线程 + gdi/ctx）就永远没人能关了。 */
+		return 1;
 	}
 	rdh_release(h);
+	return 0;
 }

@@ -14,6 +14,14 @@ out in `COMPLIANCE.md`.
 - Provides: `freerdp3.dll`, `freerdp-client3.dll`, `wfreerdp-client3.dll`,
   `winpr3.dll`, `winpr-tools3.dll`
 - The native host (`native/src/host.cpp`) links against FreeRDP.
+- **Modified build (Apache-2.0 §4(b))**: the `freerdp-client3.dll` shipped in
+  release packages is built from FreeRDP 3.34.2 **with**
+  `patches/freerdp-3.34.2-drdynvc-flush.patch` applied (it replays dynamic-channel
+  events that arrive before the client installed `OnChannelConnected`, which
+  otherwise shows up as a permanently white GFX screen). The modified source
+  files carry `RdpDeck patch:` notices, and the patch itself is published in this
+  repository under `patches/`. Building against unmodified FreeRDP is supported:
+  the symbol is resolved at runtime and simply logs a warning when missing.
 
 ## FFmpeg
 - License of the binaries shipped in release packages: **GPLv3**

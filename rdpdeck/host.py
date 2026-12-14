@@ -107,6 +107,7 @@ class NativeHost:
         lib.rdh_focus.argtypes = [ctypes.c_void_p]
         lib.rdh_disconnect.argtypes = [ctypes.c_void_p]
         lib.rdh_destroy.argtypes = [ctypes.c_void_p]
+        lib.rdh_destroy.restype = ctypes.c_int
         lib.rdh_refresh.argtypes = [ctypes.c_void_p]
         lib.rdh_stats.argtypes = [ctypes.c_void_p,
                                   ctypes.POINTER(ctypes.c_int),
@@ -204,16 +205,23 @@ class NativeHost:
 
     def destroy(self) -> None:
         if self._handle:
-            self._load().rdh_destroy(self._handle)
-            self._handle = None
-        # 注意：这里**不**清空 self._cb。原生侧若因 RDP 线程未退出而跳过了
-        # 释放（见 host.cpp rdh_destroy），那个线程仍可能回调日志函数；
-        # 提前释放 CFUNCTYPE 会让 DLL 线程调进已回收的 thunk 而崩溃。
-        # 少回收一个很小的对象，换掉一类难查的崩溃，划算。
+            if self._load().rdh_destroy(self._handle) == 0:
+                self._handle = None
+            else:
+                # 原生侧没释放（RDP 线程仍未退出）：**保留句柄**，否则这个
+                # 宿主（子窗口 + 线程）就再也没人能关了；顺手登记为僵尸，
+                # 让 _cb 活到进程结束（线程还可能回调日志函数）。
+                if self not in _ZOMBIES:
+                    _ZOMBIES.append(self)
 
     @property
     def handle(self):
         return self._handle
+
+    @property
+    def orphaned(self) -> bool:
+        """True 表示 destroy() 没能真正释放（原生线程未退出）。"""
+        return self in _ZOMBIES
 
     def counters(self) -> list[int]:
         """诊断计数：
@@ -254,3 +262,7 @@ class NativeHost:
         if not self._handle:
             return 0
         return self._load().rdh_hwnd(self._handle) or 0
+
+
+# destroy() 未能释放的宿主：保留引用，防止 CFUNCTYPE 回调被回收后线程调进野指针。
+_ZOMBIES: list["NativeHost"] = []

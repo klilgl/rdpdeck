@@ -45,6 +45,26 @@ $profiles = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
 $fixed = 0
 $blocked = 0
 
+# Users that are actually logged on right now (interactive / remote / cached).
+# Their profile hive is legitimately loaded and must NOT be touched - checking
+# only State=0/Loaded=True is not enough, because a healthy logged-on account
+# also has State=0 and Loaded=True.
+$activeSids = @{}
+try {
+    $logonTypes = @{}
+    Get-CimInstance Win32_LogonSession -ErrorAction Stop | ForEach-Object {
+        $logonTypes[$_.LogonId] = $_.LogonType
+    }
+    Get-CimInstance Win32_LoggedOnUser -ErrorAction Stop | ForEach-Object {
+        $type = $logonTypes[$_.Dependent.LogonId]
+        if ($type -eq 2 -or $type -eq 10 -or $type -eq 11) {
+            $activeSids[$_.Antecedent.SID] = $true
+        }
+    }
+} catch {
+    Write-Warning "Could not enumerate logon sessions: $($_.Exception.Message)"
+}
+
 Say ("=== fix-profile-lock {0} ===" -f (Get-Date -Format s))
 
 foreach ($key in Get-ChildItem $profiles -ErrorAction SilentlyContinue) {
@@ -64,6 +84,12 @@ foreach ($key in Get-ChildItem $profiles -ErrorAction SilentlyContinue) {
         Where-Object { $_.SID -eq $sid }
     if ($ci) { $loaded = [bool]$ci.Loaded }
     if ($state -eq 0 -and -not $loaded) { continue }        # healthy, skip
+
+    if ($activeSids.ContainsKey($sid)) {
+        Say ("--- {0}  SID={1}  State={2}  Loaded={3}" -f $name, $sid, $state, $loaded)
+        Say '    RESULT: account is logged on right now - skipped'
+        continue
+    }
 
     Say ("--- {0}  SID={1}  State={2}  Loaded={3}" -f $name, $sid, $state, $loaded)
     if ($WhatIf) {

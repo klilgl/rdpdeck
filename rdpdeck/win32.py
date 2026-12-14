@@ -1544,6 +1544,10 @@ class InterceptionMouse:
             cx, cy = self.cursor()
             if abs(cx - x) > 4 or abs(cy - y) > 4:
                 self.last_error = f"cursor stuck at ({cx},{cy}), target ({x},{y})"
+                self.moves_forced += 1
+                # 光标没能到目标：这次算失败，交给调用方退回 SendInput。
+                # 不要在旧位置"假装点成功"——那会把故障伪装成"已点 N/N"。
+                return False
             self.moves_forced += 1
         down, up = _BUTTON_STATES.get(button, _BUTTON_STATES["left"])
         with self._lock:

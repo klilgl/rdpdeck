@@ -6,8 +6,8 @@
 # and copies it into native\runtime.
 #
 # Usage:
-#   pwsh -File scripts\fetch-deps.ps1
-#   pwsh -File scripts\fetch-deps.ps1 -Force      # refresh an existing copy
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1 -Force      # refresh an existing copy
 #
 # Note: to *build* native\rdpdeck_host.dll yourself you need the FreeRDP
 # development tree; see README (source build). This script only provides the
@@ -38,10 +38,20 @@ if ((Test-Path $hostDll) -and (-not $Force)) {
 
 Write-Host "Downloading $Asset ($Release) ..."
 $zip = Join-Path $env:TEMP $Asset
-try {
-    Invoke-WebRequest -Uri $Url -OutFile $zip -UseBasicParsing
-} catch {
-    throw "Download failed: $($_.Exception.Message)`nGet it manually: $Url  then copy 'RdpDeck\native\runtime' into this repo."
+$attempts = 3
+for ($i = 1; $i -le $attempts; $i++) {
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $zip -UseBasicParsing
+        break
+    } catch {
+        Write-Warning "Attempt $i/$attempts failed: $($_.Exception.Message)"
+        Start-Sleep -Seconds (2 * $i)
+        if ($i -eq $attempts) {
+            throw ("Download failed after $attempts attempts.`n" +
+                   "Get it manually: $Url`n" +
+                   "then copy 'RdpDeck\native\runtime' into this repository.")
+        }
+    }
 }
 
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
@@ -74,5 +84,5 @@ if (-not (Test-Path (Join-Path $runtime 'ossl-modules\legacy.dll'))) {
 Write-Host ""
 Write-Host "Next steps:"
 Write-Host "  1) python -m rdpdeck env         # environment self-check"
-Write-Host "  2) pwsh -File scripts\check-env.ps1"
-Write-Host "  3) run elevated: pwsh -File scripts\run-admin.ps1"
+Write-Host "  2) powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-env.ps1"
+Write-Host "  3) run elevated: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-admin.ps1"

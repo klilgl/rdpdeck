@@ -114,6 +114,8 @@ class App(tk.Tk):
         # 回调不执行 → refresh_list 的 _scanning 永远卡住 → 左侧列表再也不更新。
         self._bg_results: queue.Queue = queue.Queue()
         self._scan_started = 0.0
+        self._scan_token = 0
+        self._relaunching = False
         self.log = GuiLog(self.log_queue.put)
         self._scanning = False
         self._preview_busy = False
@@ -169,10 +171,8 @@ class App(tk.Tk):
 
         # 清理离线账号遗留的加载任务：它们在账号不在线时被触发会挂载用户配置，
         # 把 ProfileList State 顶成非 0，之后该账号登录必然卡死。
-        try:
-            launcher.cleanup_offline_tasks(self.log)
-        except Exception:  # noqa: BLE001
-            pass
+        # 放到后台：全量 schtasks 查询 + 若干删除会明显拖慢启动。
+        self._run_bg(lambda: launcher.cleanup_offline_tasks(self.log))
 
     # ---------------------------------------------------------------- 热键
 
@@ -521,6 +521,13 @@ class App(tk.Tk):
         self._sessions.clear()
         self._backend = None
         self._backend_sub_id = 0
+        # 关不掉（未响应 WM_CLOSE）的客户端在退出前再试一次，
+        # 否则桌面上会留下一个再也无人管理的 RDP 窗口。
+        try:
+            if backend.retry_orphans():
+                self.log.warn("已关闭先前未能关闭的远程桌面窗口")
+        except Exception:  # noqa: BLE001
+            pass
         for line in launcher.take_activity():
             self.log.warn(line)
         self.destroy()
@@ -720,6 +727,15 @@ class App(tk.Tk):
         session = launcher.session_for(sub)
         return session["id"] if session else None
 
+    def _save_cfg(self) -> bool:
+        """保存配置；读盘失败后拒绝写入，避免把磁盘上的子系统清空。"""
+        try:
+            self.cfg.save()
+            return True
+        except OSError as exc:
+            self.log.error(f"保存配置失败：{exc}")
+            return False
+
     def _pid(self, sub: core.Subsystem) -> int | None:
         row = self._rows.get(sub.id)
         if row is not None:
@@ -821,6 +837,10 @@ class App(tk.Tk):
             self.log.warn("上一次列表扫描超时，重新扫描")
         self._scanning = True
         self._scan_started = now
+        # 每轮扫描一个编号：force 刷新会与在飞的扫描重叠，让旧结果作废，
+        # 否则"刚添加的子系统"可能被旧 rows 覆盖掉（闪一下又消失）。
+        self._scan_token += 1
+        token = self._scan_token
         loaded = core.Config.load()
         if core.Config.load_error:
             # 读盘失败时不要用空配置替换现有列表：否则随后任何 save 都会把
@@ -843,6 +863,8 @@ class App(tk.Tk):
             return rows
 
         def done(rows):
+            if token != self._scan_token:
+                return
             self._scanning = False
             try:
                 if rows is None:
@@ -1319,7 +1341,7 @@ class App(tk.Tk):
             return
         cur = int(getattr(sub, "color_depth", 32) or 32)
         sub.color_depth = 32 if cur == 16 else 16
-        self.cfg.save()
+        self._save_cfg()
         self.log.info(f"{sub.name}：色深改为 {sub.color_depth} 位（重新登录后生效）")
         self._update_buttons()
 
@@ -1384,7 +1406,7 @@ class App(tk.Tk):
             self.log.warn("先选一个子系统")
             return
         sub.compact = not bool(getattr(sub, "compact", False))
-        self.cfg.save()
+        self._save_cfg()
         if sub.compact and self._captured:
             self.set_captured(False)      # 缩略视图总是释放鼠标
         if self._backend is not None and self._backend_sub_id == sub.id:
@@ -1472,7 +1494,7 @@ class App(tk.Tk):
             self._lifecycle_end()
             self.log.warn("原生宿主不可用，回退到覆盖窗口模式")
             self.cfg.backend = "freerdp"
-            self.cfg.save()
+            self._save_cfg()
             self.on_connect()
             return
 
@@ -1572,7 +1594,7 @@ class App(tk.Tk):
             if bk is None:
                 self.log.warn("FreeRDP 连接失败，回退到 ActiveX")
                 self.cfg.backend = "activex"
-                self.cfg.save()
+                self._save_cfg()
                 self.on_connect()
                 return
             self._backend = bk
@@ -1824,7 +1846,7 @@ class App(tk.Tk):
         if not messagebox.askyesno("确认", f"从列表里删除「{sub.name}」？\n（不会删除 Windows 账号）"):
             return
         self.cfg.subsystems = [s for s in self.cfg.subsystems if s.id != sub.id]
-        self.cfg.save()
+        self._save_cfg()
         self.log.info(f"已删除 {sub.name}")
         self.refresh_list(force=True)
 
@@ -1866,6 +1888,16 @@ class App(tk.Tk):
     # ---------------------------------------------------------------- 提权
 
     def _relaunch_admin(self) -> None:
+        if self._relaunching:
+            return
+        self._relaunching = True
+        # 关键：先优雅拆除，再启动新实例。直接 destroy() 会让进程退出时
+        # 硬切断原生宿主的 RDP 连接（没有断开 PDU）——正是 wedge-analysis
+        # 里"强杀客户端"那条路；而且新旧实例会并发写 config.json。
+        try:
+            self._teardown_for_relaunch()
+        except Exception as exc:  # noqa: BLE001
+            self.log.warn(f"重启前拆除会话时出错（继续提权）：{exc}")
         if getattr(sys, "frozen", False):
             exe = sys.executable
             result = ctypes.windll.shell32.ShellExecuteW(
@@ -1886,8 +1918,29 @@ class App(tk.Tk):
             )
         if result <= 32:
             messagebox.showerror("提权失败", f"错误码 {result}（可能取消了 UAC）")
+            self._relaunching = False
             return
         self.destroy()
+
+    def _teardown_for_relaunch(self) -> None:
+        """提权重启前的轻量拆除：断开画面、优雅停掉客户端，但**不注销会话**。
+
+        注销会丢掉正在运行的子系统；这里只需要保证 RDP 连接是"正常断开"
+        而不是被进程退出斩断，新实例起来后可以直接接回原会话。
+        """
+        try:
+            if self._embedded:
+                self.detach_window()
+        except Exception:  # noqa: BLE001
+            pass
+        for sid, bk in list(self._sessions.items()):
+            try:
+                bk.stop()
+            except Exception as exc:  # noqa: BLE001
+                self.log.warn(f"停止会话 {sid} 失败：{exc}")
+        self._sessions.clear()
+        self._backend = None
+        self._backend_sub_id = 0
 
 
 class SubsystemDialog(tk.Toplevel):
@@ -1947,6 +2000,15 @@ class SubsystemDialog(tk.Toplevel):
             mem_limit = 0
 
         cfg = core.Config.load()
+        if core.Config.load_error:
+            # 先把账号建了再发现配置写不进去，会留下"孤儿 Windows 账号"，
+            # 所以这里在建账号之前就拦住。
+            messagebox.showerror(
+                "配置读取失败",
+                f"读取配置出错：{core.Config.load_error}\n\n"
+                "为避免覆盖已有子系统，本次未做任何修改。\n"
+                "请检查 config.json 是否损坏（可先备份再修复）。", parent=self)
+            return
         password = accounts.generate_password()
         existed = accounts.exists(user)
         try:
@@ -2192,18 +2254,24 @@ class SettingsDialog(tk.Toplevel):
         app.cfg.released_input = bool(self.released_input_var.get())
         app.cfg.capture_on_connect = bool(self.capture_on_connect_var.get())
 
+        # 对话框可能开了很久，期间 _auto_refresh 会整体替换 app.cfg，
+        # 手里这个 self.sub 可能已经是孤儿对象：按 id 重新取一次，
+        # 否则分辨率/色深的修改会静默丢失。
+        target = None
         if self.sub is not None:
+            target = app.cfg.find(self.sub.id) or self.sub
             try:
                 w = max(640, min(3840, int(self.w_var.get())))
                 h = max(480, min(2160, int(self.h_var.get())))
-                self.sub.width, self.sub.height = w, h
+                target.width, target.height = w, h
             except ValueError:
                 app.log.warn("分辨率必须是数字，已忽略该项")
             # GFX 开启时色深被强制 32，不要覆盖用户原先的选择（关掉 GFX 后还要用）
             if not gfx:
-                self.sub.color_depth = 16 if self.depth_var.get().startswith("16") else 32
+                target.color_depth = 16 if self.depth_var.get().startswith("16") else 32
 
-        app.cfg.save()
+        if not app._save_cfg():
+            return
         app.log.ok(f"设置已保存（热键 {combo}"
                    + (f"，编码 {'GFX' if gfx else '位图'}"
                       + ('+H.264' if app.cfg.avc else '') + "）"))
@@ -2238,19 +2306,39 @@ class PasswordDialog(tk.Toplevel):
         if not password:
             messagebox.showerror("密码为空", "请输入新密码", parent=self)
             return
+        # 顺序很重要：先确认配置可读、把新密码加密落盘，再改 Windows 密码。
+        # 反过来做的话，一旦写配置失败（磁盘/DPAPI），账号密码已经变了、
+        # 管理器却还存着旧密码，这个子系统就再也登不进去了。
+        cfg = core.Config.load()
+        if core.Config.load_error:
+            messagebox.showerror(
+                "修改失败",
+                f"读取配置出错：{core.Config.load_error}\n为避免覆盖已有子系统，未做任何修改。",
+                parent=self)
+            return
+        target = cfg.find(self.sub.id)
+        previous = target.password if target is not None else ""
+        if target is not None:
+            target.password = core.protect(password)
+            try:
+                cfg.save()
+            except OSError as exc:
+                messagebox.showerror("修改失败", f"保存配置失败：{exc}", parent=self)
+                return
         try:
             if accounts.exists(self.sub.user):
                 accounts.reset_password(self.sub.user, password)
             else:
                 accounts.create(self.sub.user, password)
         except OSError as exc:
+            if target is not None:
+                target.password = previous      # 回滚，避免两边不一致
+                try:
+                    cfg.save()
+                except OSError:
+                    pass
             messagebox.showerror("修改失败", str(exc), parent=self)
             return
-        cfg = core.Config.load()
-        target = cfg.find(self.sub.user)
-        if target is not None:
-            target.password = core.protect(password)
-            cfg.save()
         self.master.log.ok(f"{self.sub.name} 的密码已更新")
         self.destroy()
 
@@ -2470,22 +2558,25 @@ class ScriptDialog(tk.Toplevel):
     # -- 运行状态回读 -------------------------------------------------
 
     def _poll_tick(self) -> None:
-        """每秒后台问一次代理：到底点出去几次、走的哪条通道。"""
-        threading.Thread(target=self._poll_worker, daemon=True).start()
+        """每秒后台问一次代理：到底点出去几次、走的哪条通道。
 
-    def _poll_worker(self) -> None:
-        try:
-            reply = launcher.agent_request(self.sid, {"cmd": "play_status"}, timeout=2)
-        except Exception:  # noqa: BLE001
-            reply = None
-        try:
-            self.after(0, lambda: self._show_status(reply))
-        except (RuntimeError, tk.TclError):
-            pass
+        结果经主线程队列回传（不要在工作线程里调 self.after：主循环没在跑
+        或控件已销毁时它会抛错，整条轮询链就永久停了）。
+        """
+        self.master._run_bg(
+            lambda: launcher.agent_request(self.sid, {"cmd": "play_status"}, timeout=2),
+            self._show_status)
 
     def _show_status(self, reply) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:  # noqa: BLE001
+            return
         if reply and reply.get("ok"):
-            channel = "Interception" if reply.get("mouse") else "SendInput"
+            # 用 play 线程实际选中的通道，而不是实时探测的结果
+            channel = str(reply.get("channel") or
+                          ("Interception" if reply.get("mouse") else "SendInput"))
             clicked = int(reply.get("clicked") or 0)
             total = int(reply.get("clicks") or 0)
             fallback = int(reply.get("sendinput_ok") or 0)

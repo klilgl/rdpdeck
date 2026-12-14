@@ -33,7 +33,13 @@ def _decode(data: bytes) -> str:
 
 
 def _run(args: list[str]) -> tuple[int, str]:
-    proc = subprocess.run(args, capture_output=True, creationflags=NO_WINDOW)
+    # 超时保护：schtasks / net 偶发挂起会让调用线程永远不返回
+    # （之前把生命周期锁永久占住，只能重启程序）。
+    try:
+        proc = subprocess.run(args, capture_output=True, creationflags=NO_WINDOW,
+                              timeout=30)
+    except subprocess.TimeoutExpired:
+        return 1, f"命令超时：{args[0]}"
     return proc.returncode, _decode((proc.stdout or b"") + (proc.stderr or b""))
 
 
@@ -81,7 +87,9 @@ def cleanup_offline_tasks(log: core.Log | None = None) -> int:
 
     启动时调用一次即可：离线账号的任务留下来只会制造锁死态，没有任何收益。
     """
-    online = {item["user"].lower() for item in win32.list_sessions() if item["active"]}
+    # 注意：断开的会话（用户仍登录、hive 仍挂载）也算"在线"，
+    # 否则每次断开都会误删任务、下次再重建，白白制造抖动。
+    online = {item["user"].lower() for item in win32.list_sessions() if item["user"]}
     removed = 0
     for kind, user in _product_tasks():
         if user.lower() in online:
@@ -166,9 +174,13 @@ def _agent_cmd() -> list[str]:
 
 
 def _quote_task(parts: list[str]) -> str:
-    """把命令行拼成 schtasks /tr 需要的单串（带空格的路径要加引号）。"""
-    first = f'"{parts[0]}"' if " " in parts[0] else parts[0]
-    return " ".join([first, *parts[1:]])
+    """把命令行拼成 schtasks /tr 需要的单串。
+
+    必须逐个参数处理引号：只给第一个加引号时，像
+    `pythonw.exe D:\\My Projects\\rdpdeck\\entry.py agent` 这样的路径会在空格处
+    被切成多个参数，任务建得出来但代理永远起不来（静默失败）。
+    """
+    return subprocess.list2cmdline(parts)
 
 
 def ensure_agent(sub: core.Subsystem, log: core.Log) -> bool:
@@ -176,12 +188,14 @@ def ensure_agent(sub: core.Subsystem, log: core.Log) -> bool:
     session = session_for(sub)
     if session is None:
         return False
-    locked = profile_locked(sub.user)
+    # 先看代理是否已经在跑：它健康时无需再建任务，更不该因为"配置锁"报未启动
+    # （ProfileList State≠0 恰恰是本项目最常见的历史遗留态）。
+    if agent_info(session["id"]):
+        return True
+    locked = profile_locked(sub.user, log)
     if locked:
         log.warn(f"不创建代理任务：{sub.user} 的用户配置未释放（{locked}）")
         return False
-    if agent_info(session["id"]):
-        return True
     cmd = _agent_cmd()
     task = TASK_AGENT.format(user=sub.user)
     password = core.unprotect(sub.password) if sub.password else ""
@@ -227,7 +241,7 @@ def session_for(sub: core.Subsystem) -> dict | None:
     return session_for_user(sub.user)
 
 
-def profile_locked(user: str) -> str:
+def profile_locked(user: str, log: core.Log | None = None) -> str:
     """账号的用户配置是否处于"锁死/被残留占用"状态；返回原因，空串表示健康。
 
     锁死态登录必然失败并留下坏会话，所以此时连加载任务都不该再建——
@@ -241,7 +255,11 @@ def profile_locked(user: str) -> str:
         sid = recovery.profile_sid(user)
         if sid and recovery.hive_mounted(sid) and session_for_user(user) is None:
             return "用户配置单元仍挂载但没有会话"
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        # 这里是 fail-open（宁可放行也不误拦），但必须留痕：
+        # 之前静默吞掉异常，等于门禁悄悄失效而没人知道。
+        if log is not None:
+            log.warn(f"无法判断 {user} 的用户配置状态（{exc}），暂按健康处理")
         return ""
     return ""
 
@@ -678,7 +696,7 @@ def launch(sub: core.Subsystem, log: core.Log) -> int | None:
     if session_for(sub) is None:
         log.warn(f"子系统 {sub.user} 已离线，跳过创建启动任务")
         return None
-    locked = profile_locked(sub.user)
+    locked = profile_locked(sub.user, log)
     if locked:
         log.warn(f"不创建启动任务：{sub.user} 的用户配置未释放（{locked}）")
         return None

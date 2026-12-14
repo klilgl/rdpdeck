@@ -36,8 +36,9 @@ class Agent:
         self.interception = None
         self._mouse_retry_at = 0.0
         self.keyboard = None
+        self._kb_retry_at = 0.0
         self.play_stats: dict = {"clicks": 0, "clicked": 0, "sendinput_ok": 0,
-                                 "failed": 0, "error": ""}
+                                 "failed": 0, "error": "", "channel": ""}
         self.play_stop = threading.Event()
         self.play_thread = None
         self.watch_name = ""
@@ -99,11 +100,21 @@ class Agent:
         return self.interception or None
 
     def _keyboard(self):
-        """优先用 Interception 打本会话的 RDP 虚拟键盘；不可用返回 None。"""
-        if self.keyboard is None:
+        """优先用 Interception 打本会话的 RDP 虚拟键盘；不可用返回 None。
+
+        与 _mouse() 同构：失败只缓存 10 秒（驱动重装后能自愈），
+        并且不可用时把已创建的驱动上下文关掉，避免反复创建泄漏。
+        """
+        if self.keyboard is None or (
+                self.keyboard is False and time.time() - self._kb_retry_at > 10):
+            self._kb_retry_at = time.time()
             try:
                 kb = win32.InterceptionKeyboard()
-                self.keyboard = kb if kb.available else False
+                if kb.available:
+                    self.keyboard = kb
+                else:
+                    kb.close()
+                    self.keyboard = False
             except Exception:  # noqa: BLE001
                 self.keyboard = False
         return self.keyboard or None
@@ -148,13 +159,15 @@ class Agent:
                     once: bool = False) -> None:
         self._stop_play()
         self.play_stats = {"clicks": 0, "clicked": 0, "sendinput_ok": 0,
-                           "failed": 0, "error": ""}
+                           "failed": 0, "error": "", "channel": ""}
         # 同上：事件由线程闭包持有，否则重下 play 会叠出多个点击线程
         # （游戏里表现为双倍/多倍点击）。
         stop = threading.Event()
         self.play_stop = stop
         mouse = self._mouse()
         keyboard = self._keyboard()
+        # 记录 play 线程**实际**使用的通道：界面按它显示，而不是每次实时探测
+        self.play_stats["channel"] = "interception" if mouse is not None else "sendinput"
         rng = random.Random()
 
         def run():
@@ -391,9 +404,14 @@ class Agent:
             self._stop_play()
             return {"ok": True}
         if cmd == "play_status":
-            return {"ok": True, **self.play_stats,
-                    "running": bool(self.play_thread and self.play_thread.is_alive()),
-                    "mouse": bool(self._mouse()), "keyboard": bool(self._keyboard())}
+            # 不要再在这里探测 _mouse()/_keyboard()：它们有副作用（打开驱动上下文、
+            # 枚举设备），每秒一次会拖慢其它命令；而且状态要反映 play 线程实际用的通道。
+            stats = dict(self.play_stats)
+            stats["ok"] = True
+            stats["running"] = bool(self.play_thread and self.play_thread.is_alive())
+            stats["mouse"] = self.interception not in (None, False)
+            stats["keyboard"] = self.keyboard not in (None, False)
+            return stats
         if cmd == "play":
             once = bool(request.get("once", False))
             self._start_play(
@@ -409,9 +427,15 @@ class Agent:
             self._stop_loop()
             return {"ok": True}
         if cmd == "shutdown":
+            self.running = False
             self._stop_play()
             self._stop_loop()
-            self.running = False
+            self.watch_stop.set()
+            # 等线程真的退出再关驱动上下文：否则它们可能正拿着已置 NULL 的
+            # ctx 调 interception_send。
+            for thread in (self.play_thread, self.loop_thread, self.watch_thread):
+                if thread is not None and thread.is_alive():
+                    thread.join(timeout=1.0)
             for handle in (self.interception, self.keyboard):
                 if handle:
                     try:

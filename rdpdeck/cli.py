@@ -20,7 +20,11 @@ def load() -> core.Config:
 
 def save(cfg: core.Config) -> None:
     cfg.normalize()
-    cfg.save()
+    try:
+        cfg.save()
+    except OSError as exc:
+        print(f"[!] 保存配置失败：{exc}")
+        raise SystemExit(1) from exc
 
 
 def require_admin(action: str) -> bool:

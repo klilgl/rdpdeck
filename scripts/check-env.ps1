@@ -1,7 +1,7 @@
 # Check whether this checkout can actually run RdpDeck, and say what is missing.
 #
 # Usage (normal PowerShell is fine; elevation is only needed to run the app):
-#   pwsh -File scripts\check-env.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-env.ps1
 #
 # ASCII-only on purpose: Windows PowerShell parses BOM-less scripts as ANSI, so
 # non-ASCII comments break the parser.
@@ -44,7 +44,7 @@ if (Test-Path $hostDll) {
     $size = [math]::Round((Get-Item $hostDll).Length / 1KB)
     Line 'rdpdeck_host.dll' 'ok' "$size KB"
 } else {
-    Line 'rdpdeck_host.dll' 'FAIL' 'missing -> run: pwsh -File scripts\fetch-deps.ps1'
+    Line 'rdpdeck_host.dll' 'FAIL' 'missing -> run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1'
     $problems += 'native host dll missing'
 }
 
@@ -93,13 +93,13 @@ else { Line 'interception.dll' 'warn' 'copy x64 interception.dll to C:\Users\Pub
 
 Write-Host ""
 if ($problems.Count -eq 0) {
-    Write-Host "Result: ready. Start elevated with: pwsh -File scripts\run-admin.ps1"
+    Write-Host "Result: ready. Start elevated with: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-admin.ps1"
 } else {
     Write-Host "Result: $($problems.Count) blocking issue(s):"
     $problems | ForEach-Object { Write-Host "  - $_" }
     Write-Host ""
     Write-Host "Quick fix for the usual case (runtime not fetched):"
-    Write-Host "  pwsh -File scripts\fetch-deps.ps1"
+    Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1"
 }
 if ($warnings.Count -gt 0) {
     Write-Host ""

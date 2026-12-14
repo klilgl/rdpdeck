@@ -6,7 +6,7 @@
 
 1. Windows 10/11 x64 + 管理员权限
 2. Python 3.12+（建议 3.14）
-3. 第三方运行时：`pwsh -File scripts/fetch-deps.ps1`
+3. 第三方运行时：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-deps.ps1`
 4. 构建原生宿主：CMake + MSVC + FreeRDP 开发库（见 `native/CMakeLists.txt`）
 5. 安装 RDPWrap（匹配本机 termsrv 的 ini）+ Interception
 6. 源码运行：`python entry.py`

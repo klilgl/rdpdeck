@@ -1,0 +1,180 @@
+# RdpDeck patch for FreeRDP 3.34.2: replay early dynamic-channel events
+#
+# Some servers create dynamic channels (notably rdpgfx) during activation,
+# before the client installed OnChannelConnected; the event is dropped and a
+# custom host never learns it should call gdi_graphics_pipeline_init(), which
+# shows up as a permanently white screen.
+#
+# Without this patch RdpDeck still BUILDS against stock FreeRDP (the symbol is
+# resolved at runtime), but H.264/gfx output may stay blank.
+#
+# Apply inside a FreeRDP 3.34.2 source tree:
+#   git apply -p1 patches/freerdp-3.34.2-drdynvc-flush.patch
+#   (or: patch -p1 < patches/freerdp-3.34.2-drdynvc-flush.patch)
+
+diff --git a/channels/drdynvc/client/drdynvc_main.c b/b/channels/drdynvc/client/drdynvc_main.c
+--- a/channels/drdynvc/client/drdynvc_main.c
++++ b/channels/drdynvc/client/drdynvc_main.c
+@@ -51,16 +51,108 @@ typedef enum WINPR_C23_ENUM_TYPE(uint32_t)
+ #define DRDYNVC_MAX_TUNNEL_BACKLOG 4096
+ 
+ /* Distinct tunnel types a Soft-Sync Response can name */
+ #define DRDYNVC_MAX_SOFT_SYNC_TUNNELS 8
+ 
+ /* [MS-RDPEDYC] 1.7: versions 1, 2 and 3 exist; this client supports all three. */
+ #define DRDYNVC_CLIENT_MAX_VERSION 3
+ 
++/* RdpDeck patch: queue channel-connected events that arrive before the client
++ * installed OnChannelConnected (which happens in freerdp_channels_post_connect).
++ * Some servers create dynamic channels (notably rdpgfx) during activation,
++ * before that callback exists; IFCALLRET then drops the event silently, and a
++ * custom host never learns it should call gdi_graphics_pipeline_init().
++ * The queue lives in context->reserved[0] so no ABI change is needed. */
++typedef struct rdp_pending_channel_event
++{
++	char name[256];
++	void* pInterface;
++	struct rdp_pending_channel_event* next;
++} rdp_pending_channel_event;
++
++static rdp_pending_channel_event* dvc_pending_head(const DrdynvcClientContext* context)
++{
++	return (rdp_pending_channel_event*)(uintptr_t)context->reserved[0];
++}
++
++static void dvc_pending_set_head(DrdynvcClientContext* context, rdp_pending_channel_event* head)
++{
++	context->reserved[0] = (UINT64)(uintptr_t)head;
++}
++
++static void dvc_pending_queue(DrdynvcClientContext* context, const char* name, void* pInterface)
++{
++	rdp_pending_channel_event* evt = NULL;
++	rdp_pending_channel_event* tail = NULL;
++
++	if (!context || !name)
++		return;
++
++	evt = (rdp_pending_channel_event*)calloc(1, sizeof(rdp_pending_channel_event));
++	if (!evt)
++		return;
++	strncpy(evt->name, name, sizeof(evt->name) - 1);
++	WLog_Print(WLog_Get(TAG), WLOG_INFO, "RdpDeck: queued early channel event: %s", name);
++	evt->pInterface = pInterface;
++	evt->next = NULL;
++
++	tail = dvc_pending_head(context);
++	if (!tail)
++	{
++		dvc_pending_set_head(context, evt);
++		return;
++	}
++	while (tail->next)
++		tail = tail->next;
++	tail->next = evt;
++}
++
++static int dvc_pending_count(const DrdynvcClientContext* context)
++{
++	int n = 0;
++	const rdp_pending_channel_event* e = dvc_pending_head(context);
++	while (e)
++	{
++		n++;
++		e = e->next;
++	}
++	return n;
++}
++
++/* Called by freerdp_channels_post_connect right after OnChannelConnected is set. */
++FREERDP_API UINT freerdp_drdynvc_flush_pending(DrdynvcClientContext* context)
++{
++	rdp_pending_channel_event* evt = NULL;
++	UINT status = CHANNEL_RC_OK;
++
++	if (!context)
++		return CHANNEL_RC_BAD_INIT_HANDLE;
++
++	evt = dvc_pending_head(context);
++	const int queuedCount = dvc_pending_count(context);
++	dvc_pending_set_head(context, NULL);
++	WLog_Print(WLog_Get(TAG), WLOG_INFO, "RdpDeck: flushing %d early channel event(s)",
++	           queuedCount);
++
++	while (evt)
++	{
++		rdp_pending_channel_event* next = evt->next;
++		if (context->OnChannelConnected)
++		{
++			const UINT rc = context->OnChannelConnected(context, evt->name, evt->pInterface);
++			if (rc != CHANNEL_RC_OK)
++				status = rc;
++		}
++		free(evt);
++		evt = next;
++	}
++	return status;
++}
++
+ WINPR_ATTR_NODISCARD
+ static const char* channel_state2str(DVC_CHANNEL_STATE state)
+ {
+ 	switch (state)
+ 	{
+ 		case DVC_CHANNEL_INIT:
+ 			return "DVC_CHANNEL_INIT";
+ 		case DVC_CHANNEL_RUNNING:
+@@ -1224,17 +1316,26 @@ static DVCMAN_CHANNEL* dvcman_create_channel(drdynvcPlugin* drdynvc,
+ 
+ 	WLog_Print(drdynvc->log, WLOG_DEBUG, "listener %s created new channel %" PRIu32 "",
+ 	           listener->channel_name, channel->channel_id);
+ 	channel->state = DVC_CHANNEL_RUNNING;
+ 	channel->channel_callback = pCallback;
+ 	channel->pInterface = listener->iface.pInterface;
+ 	context = dvcman->drdynvc->context;
+ 
+-	IFCALLRET(context->OnChannelConnected, *res, context, ChannelName, listener->iface.pInterface);
++	if (context->OnChannelConnected)
++	{
++		IFCALLRET(context->OnChannelConnected, *res, context, ChannelName,
++		          listener->iface.pInterface);
++	}
++	else
++	{
++		/* RdpDeck patch: keep the event until the client installs its callback */
++		dvc_pending_queue(context, ChannelName, listener->iface.pInterface);
++	}
+ 	if (*res != CHANNEL_RC_OK)
+ 	{
+ 		WLog_Print(drdynvc->log, WLOG_ERROR,
+ 		           "context.OnChannelConnected failed with error %" PRIu32 "", *res);
+ 	}
+ 
+ out:
+ 	HashTable_Unlock(dvcman->listeners);
+diff --git a/include/freerdp/client/drdynvc.h b/b/include/freerdp/client/drdynvc.h
+--- a/include/freerdp/client/drdynvc.h
++++ b/include/freerdp/client/drdynvc.h
+@@ -49,17 +49,21 @@ extern "C"
+ 		uint64_t bytesIn;
+ 		uint64_t bytesOut;
+ 		uint64_t fragmentsIn;
+ 		uint64_t fragmentsOut;
+ 		uint64_t packetsIn;
+ 		uint64_t packetsOut;
+ 	} DrdynvcClientChannelStat;
+ 
+-	typedef int (*pcDrdynvcGetVersion)(DrdynvcClientContext* context);
++	/* RdpDeck patch: replay dynamic-channel events queued before the client
++ * installed OnChannelConnected. */
++FREERDP_API UINT freerdp_drdynvc_flush_pending(DrdynvcClientContext* context);
++
++typedef int (*pcDrdynvcGetVersion)(DrdynvcClientContext* context);
+ 	typedef UINT (*pcDrdynvcOnChannelConnected)(DrdynvcClientContext* context, const char* name,
+ 	                                            void* pInterface);
+ 	typedef UINT (*pcDrdynvcOnChannelDisconnected)(DrdynvcClientContext* context, const char* name,
+ 	                                               void* pInterface);
+ 	typedef UINT (*pcDrdynvcOnChannelAttached)(DrdynvcClientContext* context, const char* name,
+ 	                                           void* pInterface);
+ 	typedef UINT (*pcDrdynvcOnChannelDetached)(DrdynvcClientContext* context, const char* name,
+ 	                                           void* pInterface);

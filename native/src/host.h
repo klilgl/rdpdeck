@@ -59,8 +59,10 @@ RDH_API void rdh_resize(void* handle, int x, int y, int width, int height);
 RDH_API void rdh_focus(void* handle);
 /* 主动断开并停止（可重复调用） */
 RDH_API void rdh_disconnect(void* handle);
-/* 销毁（内部会先 disconnect） */
-RDH_API void rdh_destroy(void* handle);
+/* 销毁（内部会先 disconnect）。
+ * 返回 0 = 已释放；1 = RDP 线程仍未退出，**没有释放**，调用方必须保留句柄
+ * （否则窗口/线程再也没有办法关闭）。 */
+RDH_API int rdh_destroy(void* handle);
 /* 强制重绘 */
 RDH_API void rdh_refresh(void* handle);
 /* 会话统计：返回 0 表示成功，写入宽高与已收帧数 */

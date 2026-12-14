@@ -169,6 +169,9 @@ class NativeHostBackend:
             self.log.info("正在断开原生宿主…")
             self._host.stop()
             self._host.destroy()
+            if self._host.handle:
+                self.log.warn(
+                    "原生宿主线程仍未退出，已保留其句柄（该画面窗口可能残留，重启程序可清理）")
             self._host = None
         self.hwnd = 0
         self.state = STOPPED

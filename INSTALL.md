@@ -53,7 +53,7 @@
   账号离线时 hive 仍挂在 `HKU\<SID>` 下、`ProfileList\State` 非 0。常见原因是历史遗留的
   加载任务（`RdpDeck_Agent_*` / `RdpDeck_App_*`）在账号未登录时被触发，做了一次批处理
   登录把配置挂上了。处理：
-  1. 用管理员运行 `pwsh -File scripts\fix-profile-lock.ps1`（会卸载 hive 并把 State 复位；
+  1. 用管理员运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fix-profile-lock.ps1`（会卸载 hive 并把 State 复位；
      先加 `-WhatIf` 可只看不动作）。
   2. 若脚本提示「still used by a process」，说明有进程仍持有配置，**重启系统**后即释放。
   3. 新版程序会在启动时自动清理离线账号的加载任务，注销/关闭时也会删除，避免再次发生。

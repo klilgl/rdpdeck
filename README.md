@@ -42,9 +42,9 @@
 ```powershell
 git clone https://github.com/klilgl/rdpdeck.git
 cd rdpdeck
-pwsh -File scripts/fetch-deps.ps1    # 取回预编译的 native/runtime（含 rdpdeck_host.dll）
-pwsh -File scripts/check-env.ps1     # 自检：缺什么、下一步做什么
-pwsh -File scripts/run-admin.ps1     # 以管理员启动（或 python entry.py 后点右上角「以管理员重启」）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-deps.ps1    # 取回预编译的 native/runtime（含 rdpdeck_host.dll）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-env.ps1     # 自检：缺什么、下一步做什么
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-admin.ps1     # 以管理员启动（或 python entry.py 后点右上角「以管理员重启」）
 ```
 
 > **源码克隆不需要编译原生宿主**：`fetch-deps.ps1` 会下载固定版本的发布包并解出
@@ -61,6 +61,12 @@ cmake --build native/build --config Release
 `FREERDP_ROOT` 必须指向包含 `include/freerdp3`、`include/winpr3`、`lib` 的目录
 （也可用环境变量或 `CMAKE_PREFIX_PATH` 提供）。没提供时 CMake 会直接报错并给出指引，
 不会像旧版那样默认指向作者机器上的路径。
+
+> **关于 FreeRDP 补丁**：官方 FreeRDP 3.x **可以**直接构建并运行本宿主；但服务端在
+> 激活阶段就创建的动态通道（`rdpgfx`）事件可能丢失，表现为整屏白。要拿到完整 GFX
+> 画面，请按 [`patches/README.md`](patches/README.md) 给 FreeRDP 打上
+> `patches/freerdp-3.34.2-drdynvc-flush.patch` 再构建。随发布包分发的
+> `freerdp-client3.dll` 就是打过补丁的版本（已在 `NOTICES.md` 声明修改）。
 
 ### 源码克隆可用的后端
 

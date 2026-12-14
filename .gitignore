@@ -35,3 +35,6 @@ Desktop.ini
 
 # Logs
 *.log
+
+# Local dev/repo-only helpers (never published)
+/tools/

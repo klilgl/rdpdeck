@@ -242,10 +242,13 @@ class FreeRDPBackend:
         if self.proc is not None:
             pid = self.proc.pid
             if not win32.close_window_gracefully(pid, timeout=timeout):
-                self._warn("客户端未响应关闭；已放弃强杀以避免把服务端推进 wedge，"
-                           "如反复出现请手动关闭该窗口")
+                self._warn("客户端未响应关闭；已放弃强杀以避免把服务端推进 wedge。"
+                           "程序退出前会再试一次，也可以手动关闭该窗口")
                 self._state = FAILED
-                self.hwnd = 0
+                # 保留 hwnd/proc 并登记，退出时再试一次；否则覆盖窗口已经
+                # 还原成普通顶层窗口，却再也没人管它。
+                if self not in _ORPHANS:
+                    _ORPHANS.append(self)
                 return
 
         self.proc = None
@@ -269,3 +272,31 @@ class FreeRDPBackend:
 
 def free_rdp_exe(root: Path) -> Path:
     return root / "tools" / "freerdp" / "bin" / "sdl-freerdp.exe"
+
+
+# ---------------------------------------------------------------- 关不掉的客户端
+# 优雅关闭失败时（见 FreeRDPBackend.stop）保留实例，退出前再试一次，
+# 避免桌面上留下一个程序再也不管的 RDP 窗口。
+
+_ORPHANS: list["FreeRDPBackend"] = []
+
+
+def retry_orphans(timeout: float = 3.0) -> int:
+    """再试一次关闭之前没能关掉的客户端，返回成功关闭的个数。"""
+    closed = 0
+    for item in list(_ORPHANS):
+        proc = item.proc
+        if proc is None or proc.poll() is not None:
+            _ORPHANS.remove(item)
+            item.hwnd = 0
+            closed += 1
+            continue
+        try:
+            if win32.close_window_gracefully(proc.pid, timeout=timeout):
+                _ORPHANS.remove(item)
+                item.proc = None
+                item.hwnd = 0
+                closed += 1
+        except Exception:  # noqa: BLE001
+            pass
+    return closed

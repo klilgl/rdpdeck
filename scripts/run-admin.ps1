@@ -1,7 +1,7 @@
 # Launch RdpDeck with administrator rights (source mode).
 #
 # Usage (any normal PowerShell, from the repo root):
-#   pwsh -File scripts/run-admin.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-admin.ps1
 #
 # It asks for UAC and then runs entry.py elevated.
 # Administrator is required: creating/logging off Windows sessions, schtasks,
