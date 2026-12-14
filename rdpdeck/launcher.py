@@ -490,8 +490,16 @@ def _connect_locked(sub: core.Subsystem, log: core.Log) -> bool:
         mstsc_file(sub.user).unlink()
     except OSError:
         pass
+    # 只清理**本账号**卡在过渡态的会话。原来遍历所有用户的"查询中"会话，
+    # 会顺手注销掉别的子系统正在建立的会话；而且 wait=False 的异步注销
+    # 正是 winlogon 崩溃、会话卡死的成因（见 win32.logoff_session 注释）。
     for item in _pending_sessions():
-        win32.logoff_session(item["id"])
+        if item["user"].lower() != sub.user.lower():
+            continue
+        try:
+            win32.logoff_session(item["id"], wait=True)
+        except Exception:  # noqa: BLE001
+            pass
     return False
 
 

@@ -67,8 +67,6 @@ RDH_API void rdh_refresh(void* handle);
 RDH_API int rdh_stats(void* handle, int* width, int* height, unsigned long long* frames);
 /* 取子窗口句柄（显示/隐藏用） */
 RDH_API HWND rdh_hwnd(void* handle);
-/* 诊断计数：out 至少 5 个 int，依次为
- * [收到鼠标消息, 收到键盘消息, 已发鼠标, 已发键盘, SetFocus 次数] */
 /* 鼠标接管模式 */
 #define RDH_INPUT_CAPTURED 0        /* 接管：光标裁剪在窗口内，输入全部转发 */
 #define RDH_INPUT_RELEASED_BLOCK 1  /* 释放：不转发输入（鼠标可从画面上经过） */

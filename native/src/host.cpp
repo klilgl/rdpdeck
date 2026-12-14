@@ -55,6 +55,7 @@ struct rdh_host
 	HANDLE input_event;   /* 主线程送输入后置位，立刻唤醒 RDP 线程发出去 */
 	volatile LONG state;
 	volatile LONG stop;
+	volatile LONG thread_done;  /* RDP 线程已退出；释放全部资源的前提 */
 
 	CRITICAL_SECTION lock;
 	BYTE* frame;      /* 后台线程写入的帧快照（BGRA） */
@@ -71,6 +72,7 @@ struct rdh_host
 	volatile LONG dvc_rc;      /* install_dvc_events 的返回值（诊断用） */
 	volatile LONG input_mode;  /* 0=接管(裁剪在窗口内) 1=释放且屏蔽输入 2=释放但可交互 */
 	volatile LONG cursor_clipped;
+	volatile LONG pending_char_key; /* 刚转发过 WM_KEYDOWN，紧随的 WM_CHAR 是它的翻译结果 */
 
 	int desk_w, desk_h; /* 远端分辨率 */
 	/* 诊断计数：消息收到多少、真正发进 RDP 多少 */
@@ -86,7 +88,6 @@ struct rdh_host
 
 static CRITICAL_SECTION g_list_lock;
 static rdh_host* g_hosts = NULL;
-static LONG g_class_ready = 0;
 
 static void rdh_log(rdh_host* h, int level, const char* fmt, ...)
 {
@@ -553,7 +554,14 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 					flags |= PTR_FLAGS_WHEEL_NEGATIVE | (UINT16)(-delta);
 				else
 					flags |= (UINT16)delta;
-				send_mouse(h, flags, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+				/* WM_MOUSEWHEEL 的 lParam 是**屏幕坐标**（MSDN），
+				 * 其余鼠标消息才是客户区坐标。不换算的话滚轮位置会
+				 * 被钳到画面边缘，远端滚轮落在错误的位置上。 */
+				POINT pt;
+				pt.x = GET_X_LPARAM(lp);
+				pt.y = GET_Y_LPARAM(lp);
+				ScreenToClient(hwnd, &pt);
+				send_mouse(h, flags, pt.x, pt.y);
 			}
 			return 0;
 
@@ -566,6 +574,9 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 				BOOL ext = (lp & (1 << 24)) != 0;
 				BOOL repeat = (lp & (1 << 30)) != 0;
 				send_key(h, MAKE_RDP_SCANCODE((BYTE)sc, ext), TRUE, repeat);
+				/* 标记：TranslateMessage 随后会为这次按键产生一个 WM_CHAR，
+				 * 那是同一次按键的翻译结果，不能再当独立输入发一遍。 */
+				InterlockedExchange(&h->pending_char_key, 1);
 			}
 			return 0;
 
@@ -576,19 +587,29 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 				UINT32 sc = ((lp >> 16) & 0xFF);
 				BOOL ext = (lp & (1 << 24)) != 0;
 				send_key(h, MAKE_RDP_SCANCODE((BYTE)sc, ext), FALSE, FALSE);
+				/* 方向键/F 键这类不会产生 WM_CHAR，清掉标记，
+				 * 免得之后真正的输入法字符被误判成"已发过"。 */
+				InterlockedExchange(&h->pending_char_key, 0);
 			}
 			return 0;
 
 		case WM_CHAR:
-			if (h)
+			/*
+			 * 正常键入时，字符已经由 WM_KEYDOWN 的 scancode 送进远端，
+			 * 这里如果再把 WM_CHAR 当 unicode 发一次，远端会**敲出两个字符**。
+			 * 所以：由按键翻译来的 WM_CHAR 一律吞掉；只有没有对应 WM_KEYDOWN
+			 * 的字符（输入法组合结果等）才走 unicode 通道。
+			 */
+			if (h && h->ctx && h->ctx->input)
 			{
-				/* 只处理 ASCII 可打印字符与常见控制键；更完整的 Unicode 走后续版本 */
+				if (InterlockedExchange(&h->pending_char_key, 0))
+					return 0;   /* 已被 scancode 覆盖 */
+				if (InterlockedCompareExchange(&h->input_mode, 0, 0)
+				    == RDH_INPUT_RELEASED_BLOCK)
+					return 0;   /* 释放且屏蔽输入时不注入 */
 				UINT32 ch = (UINT32)wp;
-				if (ch >= 0x20 && ch < 0x7F)
-				{
-					/* 交给 FreeRDP 的 unicode 输入接口 */
+				if (ch >= 0x20 && ch != 0x7F)
 					freerdp_input_send_unicode_keyboard_event(h->ctx->input, 0, (UINT16)ch);
-				}
 			}
 			return 0;
 
@@ -667,6 +688,10 @@ static void copy_frame(rdh_host* h)
 {
 	if (!h->gdi || !h->gdi->primary_buffer)
 		return;
+	/* 窗口被隐藏（"收起"/弹出）时连接仍然保留，但没必要每帧拷 3.5MB
+	 * 再 PostMessage 一次——纯浪费 CPU，也让服务端白白编码。 */
+	if (h->hwnd && !IsWindowVisible(h->hwnd))
+		return;
 	int w = h->gdi->width;
 	int hgt = h->gdi->height;
 	size_t need = (size_t)w * hgt * 4;
@@ -723,6 +748,7 @@ static DWORD WINAPI rdh_thread(LPVOID param)
 		snprintf(h->error, sizeof(h->error) - 1, "connect failed (0x%08X)",
 		         freerdp_get_last_error(h->ctx));
 		InterlockedExchange(&h->state, RDH_FAILED);
+		InterlockedExchange(&h->thread_done, 1);
 		rdh_log(h, 3, "连接失败: %s", h->error);
 		return 0;
 	}
@@ -736,6 +762,7 @@ static DWORD WINAPI rdh_thread(LPVOID param)
 		{
 			snprintf(h->error, sizeof(h->error) - 1, "gdi_init failed");
 			InterlockedExchange(&h->state, RDH_FAILED);
+			InterlockedExchange(&h->thread_done, 1);
 			rdh_log(h, 3, "gdi_init 失败");
 			return 0;
 		}
@@ -790,32 +817,103 @@ static DWORD WINAPI rdh_thread(LPVOID param)
 	rdh_log(h, 2, "连接结束");
 	freerdp_disconnect(h->inst);
 	InterlockedExchange(&h->state, RDH_STOPPED);
+	InterlockedExchange(&h->thread_done, 1);
 	return 0;
+}
+
+/* ------------------------------------------------------------------ 生命周期 */
+
+/* 等 RDP 线程退出；返回 TRUE 表示已确认退出（此时线程句柄已关闭）。 */
+static BOOL rdh_join_thread(rdh_host* h, DWORD timeout_ms)
+{
+	if (!h->thread)
+		return TRUE;
+	if (WaitForSingleObject(h->thread, timeout_ms) == WAIT_OBJECT_0)
+	{
+		CloseHandle(h->thread);
+		h->thread = NULL;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* 释放宿主。**调用前必须确认 RDP 线程已退出**，否则线程仍会访问 h，
+ * 就成了典型的 use-after-free（表现为随机 0xc0000005）。 */
+static void rdh_release(rdh_host* h)
+{
+	EnterCriticalSection(&g_list_lock);
+	{
+		rdh_host** pp = &g_hosts;
+		while (*pp && *pp != h)
+			pp = &(*pp)->next;
+		if (*pp)
+			*pp = h->next;
+	}
+	if (g_last_host == h)
+		g_last_host = NULL;
+	LeaveCriticalSection(&g_list_lock);
+
+	if (h->gdi)
+	{
+		gdi_free(h->inst);
+		h->gdi = NULL;
+	}
+	if (h->ctx)
+	{
+		freerdp_client_context_free(h->ctx);
+		h->ctx = NULL;
+		h->inst = NULL;
+	}
+	if (h->input_event)
+	{
+		CloseHandle(h->input_event);   /* 之前每轮重连都泄漏一个内核事件句柄 */
+		h->input_event = NULL;
+	}
+	if (h->hwnd)
+	{
+		DestroyWindow(h->hwnd);
+		h->hwnd = NULL;
+	}
+	free(h->frame);
+	free(h->paint);
+	DeleteCriticalSection(&h->lock);
+	free(h);
 }
 
 /* ------------------------------------------------------------------ 对外接口 */
 
+static BOOL CALLBACK rdh_class_once(PINIT_ONCE once, PVOID param, PVOID* context)
+{
+	WSADATA wsa;
+	WNDCLASSEX wc;
+	(void)once;
+	(void)param;
+	(void)context;
+
+	/* FreeRDP 用 getaddrinfo 解析地址，必须先初始化 Winsock；
+	 * 不能指望宿主进程（Python）替我们做过这件事。 */
+	WSAStartup(MAKEWORD(2, 2), &wsa);
+
+	/* 先建锁再注册窗口类：窗口过程随时会被调用，而它要拿 g_list_lock。
+	 * 原来先置"就绪"标志再初始化，并发调用者可能拿到未初始化的临界区。 */
+	InitializeCriticalSection(&g_list_lock);
+
+	memset(&wc, 0, sizeof(wc));
+	wc.cbSize = sizeof(wc);
+	wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+	wc.lpfnWndProc = rdh_wndproc;
+	wc.hInstance = GetModuleHandleW(NULL);
+	wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+	wc.hbrBackground = NULL;
+	wc.lpszClassName = RDH_CLASS;
+	RegisterClassEx(&wc);
+	return TRUE;
+}
+
 static void ensure_class(void)
 {
-	if (InterlockedCompareExchange(&g_class_ready, 1, 0) == 0)
-	{
-		/* FreeRDP 用 getaddrinfo 解析地址，必须先初始化 Winsock；
-		 * 不能指望宿主进程（Python）替我们做过这件事。 */
-		WSADATA wsa;
-		WSAStartup(MAKEWORD(2, 2), &wsa);
-
-		WNDCLASSEX wc;
-		memset(&wc, 0, sizeof(wc));
-		wc.cbSize = sizeof(wc);
-		wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
-		wc.lpfnWndProc = rdh_wndproc;
-		wc.hInstance = GetModuleHandleW(NULL);
-		wc.hCursor = LoadCursor(NULL, IDC_ARROW);
-		wc.hbrBackground = NULL;
-		wc.lpszClassName = RDH_CLASS;
-		RegisterClassEx(&wc);
-		InitializeCriticalSection(&g_list_lock);
-	}
+	static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+	InitOnceExecuteOnce(&once, rdh_class_once, NULL, NULL);
 }
 
 void* rdh_create(const rdh_config* cfg)
@@ -841,6 +939,7 @@ void* rdh_create(const rdh_config* cfg)
 	if (!h->hwnd)
 	{
 		snprintf(h->error, sizeof(h->error) - 1, "CreateWindow failed: %lu", GetLastError());
+		DeleteCriticalSection(&h->lock);
 		free(h);
 		return NULL;
 	}
@@ -856,12 +955,18 @@ void* rdh_create(const rdh_config* cfg)
 	memset(&ep, 0, sizeof(ep));
 	ep.Size = sizeof(ep);
 	ep.Version = RDP_CLIENT_INTERFACE_VERSION;
-	ep.ContextSize = 4096; /* rdpClientContext 约 3 KB；给足余量 */
+	/* rdpClientContext 在 FreeRDP 3.34 里约 3 KB。FreeRDP 升级使结构增长后，
+	 * 给不足会被 freerdp_client_context_new 按实际大小写入 → 静默堆溢出。
+	 * 所以留足余量，并在升级 FreeRDP 版本时复核这里（见 fetch-deps.ps1 钉死的版本）。 */
+	ep.ContextSize = 8192;
 
 	rdpContext* ctx = freerdp_client_context_new(&ep);
 	if (!ctx)
 	{
 		rdh_log(h, 3, "freerdp_client_context_new failed");
+		/* 窗口已经建好、h 也已挂进链表，必须整条清理，否则窗口会以孤儿形式
+		 * 留在画面区，而它的窗口过程还会解引用 NULL 的 ctx 崩溃。 */
+		rdh_release(h);
 		return NULL;
 	}
 	h->ctx = ctx;
@@ -994,6 +1099,7 @@ void* rdh_create(const rdh_config* cfg)
 	if (!h->thread)
 	{
 		snprintf(h->error, sizeof(h->error) - 1, "CreateThread failed: %lu", GetLastError());
+		rdh_release(h);
 		return NULL;
 	}
 	return h;
@@ -1209,12 +1315,13 @@ void rdh_disconnect(void* handle)
 	InterlockedExchange(&h->stop, 1);
 	if (h->input_event)
 		SetEvent(h->input_event);   /* 让 RDP 线程立刻退出等待 */
-	if (h->thread)
-	{
-		WaitForSingleObject(h->thread, 10000);
-		CloseHandle(h->thread);
-		h->thread = NULL;
-	}
+	/* 线程可能还卡在 freerdp_connect 里：stop 标志要等进了事件循环才看得到，
+	 * 而连接阶段最长可阻塞 TcpAckTimeout（已放宽到 30 秒）。不打断它，这里
+	 * 就只能干等到超时，之后照样释放 = use-after-free。 */
+	if (h->ctx && !InterlockedCompareExchange(&h->thread_done, 0, 0))
+		freerdp_abort_connect_context(h->ctx);
+	if (!rdh_join_thread(h, 15000))
+		rdh_log(h, 3, "RDP 线程 15s 内未退出（连接可能仍在阻塞）");
 }
 
 void rdh_destroy(void* handle)
@@ -1224,34 +1331,12 @@ void rdh_destroy(void* handle)
 		return;
 	rdh_disconnect(h);
 
-	EnterCriticalSection(&g_list_lock);
+	/* 线程没退出就绝不释放：宁可让这一次泄漏，也不能 free 掉一个还在跑的
+	 * 线程正在使用的 h/ctx/gdi。之前这里无条件释放，正是随机 0xc0000005 的来源。 */
+	if (!rdh_join_thread(h, 15000))
 	{
-		rdh_host** pp = &g_hosts;
-		while (*pp && *pp != h)
-			pp = &(*pp)->next;
-		if (*pp)
-			*pp = h->next;
+		rdh_log(h, 3, "RDP 线程仍未退出，跳过释放以避免 use-after-free");
+		return;
 	}
-	LeaveCriticalSection(&g_list_lock);
-
-	if (h->gdi)
-	{
-		gdi_free(h->inst);
-		h->gdi = NULL;
-	}
-	if (h->ctx)
-	{
-		freerdp_client_context_free(h->ctx);
-		h->ctx = NULL;
-		h->inst = NULL;
-	}
-	if (h->hwnd)
-	{
-		DestroyWindow(h->hwnd);
-		h->hwnd = NULL;
-	}
-	free(h->frame);
-	free(h->paint);
-	DeleteCriticalSection(&h->lock);
-	free(h);
+	rdh_release(h);
 }

@@ -206,7 +206,10 @@ class NativeHost:
         if self._handle:
             self._load().rdh_destroy(self._handle)
             self._handle = None
-        self._cb = None
+        # 注意：这里**不**清空 self._cb。原生侧若因 RDP 线程未退出而跳过了
+        # 释放（见 host.cpp rdh_destroy），那个线程仍可能回调日志函数；
+        # 提前释放 CFUNCTYPE 会让 DLL 线程调进已回收的 thunk 而崩溃。
+        # 少回收一个很小的对象，换掉一类难查的崩溃，划算。
 
     @property
     def handle(self):

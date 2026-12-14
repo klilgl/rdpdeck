@@ -102,7 +102,11 @@ class Agent:
         self.watch_stop.set()
         self.watch_name = exe_name
         self.watch_limit = limit_mb
-        self.watch_stop = threading.Event()
+        # 新事件必须让**这个线程**通过闭包持有：如果循环里读 self.watch_stop，
+        # 替换后旧线程会拿到新的、未置位的事件，于是永远不会退出，
+        # 每次重下 watch 就多叠一个监视线程。
+        stop = threading.Event()
+        self.watch_stop = stop
         job = None
         if limit_mb > 0:
             job = win32.create_memory_job(limit_mb)
@@ -111,7 +115,7 @@ class Agent:
         self.watch_job = job
 
         def run():
-            while self.running and not self.watch_stop.is_set():
+            while self.running and not stop.is_set():
                 try:
                     for pid in win32.find_by_name(exe_name):
                         if win32.session_of_pid(pid) == self.session:
@@ -119,7 +123,7 @@ class Agent:
                                 win32.assign_process_to_job(job, pid)
                 except Exception:  # noqa: BLE001
                     pass
-                self.watch_stop.wait(2.0)
+                stop.wait(2.0)
 
         self.watch_thread = threading.Thread(target=run, daemon=True)
         self.watch_thread.start()
@@ -127,16 +131,19 @@ class Agent:
     def _start_play(self, steps: list, jitter: int, delay_min: int, delay_max: int,
                     once: bool = False) -> None:
         self._stop_play()
-        self.play_stop = threading.Event()
+        # 同上：事件由线程闭包持有，否则重下 play 会叠出多个点击线程
+        # （游戏里表现为双倍/多倍点击）。
+        stop = threading.Event()
+        self.play_stop = stop
         mouse = self._mouse()
         keyboard = self._keyboard()
         rng = random.Random()
 
         def run():
             round_left = rng.randint(4, 8)
-            while self.running and not self.play_stop.is_set():
+            while self.running and not stop.is_set():
                 for step in steps:
-                    if self.play_stop.is_set() or not self.running:
+                    if stop.is_set() or not self.running:
                         break
                     kind = step.get("t")
                     if kind == "click":
@@ -163,13 +170,13 @@ class Agent:
                         if keyboard is None or not keyboard.key(vk, down):
                             win32.send_key(vk, down)
                     elif kind == "delay":
-                        self.play_stop.wait(max(0, int(step.get("ms", 100))) / 1000.0)
+                        stop.wait(max(0, int(step.get("ms", 100))) / 1000.0)
                         continue
 
                     wait = int(step.get("wait", 0))
                     extra = rng.randint(delay_min, delay_max) if delay_max >= delay_min else 0
                     if wait + extra > 0:
-                        self.play_stop.wait((wait + extra) / 1000.0)
+                        stop.wait((wait + extra) / 1000.0)
                 if once:
                     break
 
@@ -182,7 +189,8 @@ class Agent:
     def _start_loop(self, x: int, y: int, button: str, interval_ms: int,
                     jitter: int = 0, delay_min: int = 0, delay_max: int = 0) -> None:
         self._stop_loop()
-        self.loop_stop = threading.Event()
+        stop = threading.Event()      # 闭包持有，理由同 _start_play
+        self.loop_stop = stop
         rng = random.Random()
         mouse = self._mouse()
 
@@ -193,7 +201,7 @@ class Agent:
 
         def run():
             round_left = rng.randint(4, 8)
-            while self.running and not self.loop_stop.is_set():
+            while self.running and not stop.is_set():
                 if jitter > 0:
                     if round_left <= 0:
                         px, py = x, y
@@ -209,7 +217,7 @@ class Agent:
 
                 do_click(px, py)
                 extra = rng.randint(delay_min, delay_max) if delay_max >= delay_min else 0
-                self.loop_stop.wait(max(0.05, (interval_ms + extra) / 1000.0))
+                stop.wait(max(0.05, (interval_ms + extra) / 1000.0))
 
         self.loop_thread = threading.Thread(target=run, daemon=True)
         self.loop_thread.start()

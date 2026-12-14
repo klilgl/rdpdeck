@@ -123,7 +123,10 @@ class FreeRDPBackend:
             f"/w:{self.width}",
             f"/h:{self.height}",
             "/network:auto",
-            "+dynamic-resolution",     # 窗口尺寸变了就让远程分辨率跟着变，避免客户端抢回自己的尺寸
+            # 不要开 +dynamic-resolution：GUI 的 <Configure> 会随每次移动/缩放
+            # 触发窗口尺寸变化，进而向服务端发动态分辨率 PDU，让显示表面被
+            # 驱逐重建——这正是 docs/wedge-analysis.md 记录的显存泄漏触发器。
+            # 分辨率在连接时按子系统配置钉死（与原生后端一致）。
         ]
         self._state = CONNECTING
         self._info(f"启动 FreeRDP → {self.server}（{self.user}）")
@@ -222,9 +225,12 @@ class FreeRDPBackend:
     def stop(self, timeout: float = 10.0) -> None:
         """优雅退出。
 
-        顺序很重要：先把覆盖窗口还原成普通窗口，SDL 才会正常处理 WM_CLOSE；
-        关不掉时先 terminate()，最后才 kill()。**绝不 taskkill /F**——强杀 RDP
-        客户端会把主机 termsrv 推进 wedge 状态，只能重启恢复。
+        顺序很重要：先把覆盖窗口还原成普通窗口，SDL 才会正常处理 WM_CLOSE。
+
+        **任何情况下都不强杀**：terminate()/kill() 都没有 RDP 断开 PDU，服务端
+        图形资源会残留，正是 wedge-analysis 里泄漏累积的路径。关不掉时只记录
+        并从 self.proc 上保留句柄，交给上层决定（重试关闭 / 提示用户），
+        宁可留一个客户端窗口，也不把主机推进"只能重启"的状态。
         """
         if self.hwnd and win32.is_window(self.hwnd):
             try:
@@ -236,14 +242,11 @@ class FreeRDPBackend:
         if self.proc is not None:
             pid = self.proc.pid
             if not win32.close_window_gracefully(pid, timeout=timeout):
-                self._warn("客户端未响应关闭，尝试 terminate（不走强杀）")
-                self.proc.terminate()
-                deadline = time.time() + 5
-                while time.time() < deadline and self.proc.poll() is None:
-                    time.sleep(0.2)
-                if self.proc.poll() is None:
-                    self._warn("terminate 无效，最后手段 kill")
-                    self.proc.kill()
+                self._warn("客户端未响应关闭；已放弃强杀以避免把服务端推进 wedge，"
+                           "如反复出现请手动关闭该窗口")
+                self._state = FAILED
+                self.hwnd = 0
+                return
 
         self.proc = None
         self.hwnd = 0
