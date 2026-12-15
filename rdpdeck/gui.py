@@ -125,6 +125,9 @@ class App(tk.Tk):
         self._backend = None          # 当前**显示**的后端实例（None = 没显示）
         self._backend_sub_id = 0      # 当前显示的是哪个子系统
         self._sessions: dict[int, object] = {}   # 各子系统的活动会话（可同时存在多个）
+        # 覆盖窗口后端（FreeRDP）的会话：接口与 NativeHostBackend 不同，
+        # 单独登记，切换/注销/退出时一起清理。
+        self._overlay_sessions: dict[int, object] = {}
         self._fps: dict[int, tuple[int, float]] = {}   # 用于计算帧率
         self._fps_hist: dict[int, list] = {}           # 5 秒滑动窗口
         self._fps_logged: dict[int, float] = {}        # 上次写日志的时间
@@ -497,13 +500,19 @@ class App(tk.Tk):
                 live.stop()
             except Exception:  # noqa: BLE001
                 pass
+        for sid, live in list(self._overlay_sessions.items()):
+            try:
+                self.log.info(f"正在关闭覆盖窗口会话 {sid}…")
+                live.stop()
+            except Exception:  # noqa: BLE001
+                pass
         # 关程序时的处理取决于设置：
         #   logoff_on_close=True（默认）→ 注销，机器上不留"其他用户正在使用"
         #   logoff_on_close=False       → 保留会话，下次启动直接接回
         # 注销会不会触发 Winlogon 崩溃只影响"新建会话"，不影响注销本身。
         if bool(getattr(self.cfg, "logoff_on_close", True)):
             for item in self.cfg.subsystems:
-                if item.id in self._sessions:
+                if item.id in self._sessions or item.id in self._overlay_sessions:
                     try:
                         n = recovery.logoff_user(item.user)
                         if n:
@@ -519,6 +528,7 @@ class App(tk.Tk):
         else:
             self.log.info("已保留子系统会话（下次启动将直接接回）")
         self._sessions.clear()
+        self._overlay_sessions.clear()
         self._backend = None
         self._backend_sub_id = 0
         # 关不掉（未响应 WM_CLOSE）的客户端在退出前再试一次，
@@ -752,7 +762,9 @@ class App(tk.Tk):
             self._show_session(sub)
             self.refresh_preview()
             return
-        if sub is not None and self._backend is None and self._sessions.get(sub.id) is not None:
+        if sub is not None and self._backend is None and (
+                self._sessions.get(sub.id) is not None
+                or self._overlay_sessions.get(sub.id) is not None):
             self._show_session(sub)
             self.refresh_preview()
             return
@@ -1422,7 +1434,7 @@ class App(tk.Tk):
             self.set_captured(False)      # 切换子系统先交还鼠标
         if self._backend is not None and self._backend_sub_id != sub.id:
             self.detach_window()          # 隐藏当前画面，连接保持不动
-        live = self._sessions.get(sub.id)
+        live = self._sessions.get(sub.id) or self._overlay_sessions.get(sub.id)
         if live is not None and getattr(live, "hwnd", 0) and win32.is_window(live.hwnd):
             self._backend = live
             self._backend_sub_id = sub.id
@@ -1598,6 +1610,7 @@ class App(tk.Tk):
                 self.on_connect()
                 return
             self._backend = bk
+            self._overlay_sessions[sub.id] = bk
             self.status_var.set("已连接")
             self.log.ok(f"子系统 {sub.user} 已连接（FreeRDP）")
             self._update_buttons()
@@ -1656,7 +1669,8 @@ class App(tk.Tk):
             return
         if self._captured:
             self.set_captured(False)
-        if self._sessions.get(sub.id) is not None:
+        if (self._sessions.get(sub.id) is not None
+                or self._overlay_sessions.get(sub.id) is not None):
             keep = not bool(getattr(self.cfg, "logoff_on_exit", False))
             if keep:
                 if not messagebox.askyesno(
@@ -1678,7 +1692,8 @@ class App(tk.Tk):
             try:
                 if self._embedded and self._backend_sub_id == sub.id:
                     self.detach_window()
-                live = self._sessions.pop(sub.id, None)
+                live = (self._sessions.pop(sub.id, None)
+                        or self._overlay_sessions.pop(sub.id, None))
                 try:
                     if live is not None:
                         live.stop()
@@ -1845,6 +1860,28 @@ class App(tk.Tk):
             return
         if not messagebox.askyesno("确认", f"从列表里删除「{sub.name}」？\n（不会删除 Windows 账号）"):
             return
+        # 正在运行的会话不属于配置文件：先脱离画面并优雅停掉后端，
+        # 否则窗口隐藏但进程/连接仍在后台跑到退出程序。
+        live = self._sessions.get(sub.id) or self._overlay_sessions.get(sub.id)
+        if live is not None:
+            if self._captured and self._backend_sub_id == sub.id:
+                self.set_captured(False)
+            try:
+                embedded = self._embedded[2] if self._embedded else None
+                if embedded is not None and embedded.id == sub.id:
+                    self.detach_window()
+            except Exception:  # noqa: BLE001
+                pass
+            self._sessions.pop(sub.id, None)
+            self._overlay_sessions.pop(sub.id, None)
+            try:
+                live.stop()
+            except Exception as exc:  # noqa: BLE001
+                self.log.warn(f"{sub.name}：停止会话失败（{exc}）")
+            if self._backend is live:
+                self._backend = None
+                self._backend_sub_id = 0
+            self.log.info(f"{sub.name}：已停止运行中的会话")
         self.cfg.subsystems = [s for s in self.cfg.subsystems if s.id != sub.id]
         self._save_cfg()
         self.log.info(f"已删除 {sub.name}")
@@ -1938,7 +1975,13 @@ class App(tk.Tk):
                 bk.stop()
             except Exception as exc:  # noqa: BLE001
                 self.log.warn(f"停止会话 {sid} 失败：{exc}")
+        for sid, bk in list(self._overlay_sessions.items()):
+            try:
+                bk.stop()
+            except Exception as exc:  # noqa: BLE001
+                self.log.warn(f"停止覆盖窗口会话 {sid} 失败：{exc}")
         self._sessions.clear()
+        self._overlay_sessions.clear()
         self._backend = None
         self._backend_sub_id = 0
 
@@ -2008,6 +2051,15 @@ class SubsystemDialog(tk.Toplevel):
                 f"读取配置出错：{core.Config.load_error}\n\n"
                 "为避免覆盖已有子系统，本次未做任何修改。\n"
                 "请检查 config.json 是否损坏（可先备份再修复）。", parent=self)
+            return
+        # 账号重复时 normalize() 会把新条目改成下一个空闲账号，而 Windows 账号
+        # 已经按输入的账号重置过：原子系统会被改密锁死，新条目拿到错误密码。
+        existing = next((s for s in cfg.subsystems if s.user.lower() == user.lower()), None)
+        if existing is not None:
+            messagebox.showerror(
+                "账号已存在",
+                f"账号 {user} 已经分配给子系统「{existing.name}」。\n"
+                "请换一个三位数字账号，或直接编辑该子系统。", parent=self)
             return
         password = accounts.generate_password()
         existed = accounts.exists(user)

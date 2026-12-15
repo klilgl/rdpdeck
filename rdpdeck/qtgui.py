@@ -1145,6 +1145,9 @@ class App(QMainWindow):
         self._backend = None                # 当前**显示**的后端实例（None = 没显示）
         self._backend_sub_id = 0            # 当前显示的是哪个子系统
         self._sessions: dict[int, object] = {}   # 各子系统的活动会话（可同时存在多个）
+        # 覆盖窗口后端（FreeRDP）的会话；接口和 NativeHostBackend 不同（没有
+        # stats/set_input_mode），所以单独登记，退出/切换/注销时一起清理。
+        self._overlay_sessions: dict[int, object] = {}
         self._fps: dict[int, tuple[int, float]] = {}
         self._fps_hist: dict[int, list] = {}
         self._fps_logged: dict[int, float] = {}
@@ -2068,7 +2071,9 @@ class App(QMainWindow):
             self._show_session(sub)
             self.refresh_preview()
             return
-        if sub is not None and self._backend is None and self._sessions.get(sub.id) is not None:
+        if sub is not None and self._backend is None and (
+                self._sessions.get(sub.id) is not None
+                or self._overlay_sessions.get(sub.id) is not None):
             self._show_session(sub)
             self.refresh_preview()
             return
@@ -2505,6 +2510,11 @@ class App(QMainWindow):
         if hasattr(self, "_stage_tags"):
             self._stage_tags.setVisible(not compact)
             self._stage_hint.setVisible(not compact)
+            if not compact:
+                # 原生 RDP 子窗口是单独的 HWND，会盖住同一舞台上的 Qt 浮层；
+                # setVisible(True) 对已可见控件不会重新置顶，必须显式 raise_()。
+                self._stage_tags.raise_()
+                self._stage_hint.raise_()
         if not (compact or detail):
             if self.info_visible:
                 self.info_frame.hide()
@@ -2860,7 +2870,7 @@ class App(QMainWindow):
             self.set_captured(False)      # 切换子系统先交还鼠标
         if self._backend is not None and self._backend_sub_id != sub.id:
             self.detach_window()          # 隐藏当前画面，连接保持不动
-        live = self._sessions.get(sub.id)
+        live = self._sessions.get(sub.id) or self._overlay_sessions.get(sub.id)
         if live is not None and getattr(live, "hwnd", 0) and win32.is_window(live.hwnd):
             self._backend = live
             self._backend_sub_id = sub.id
@@ -3033,6 +3043,9 @@ class App(QMainWindow):
             use_gfx = bool(getattr(self.cfg, "gfx", True))
             # RDPGFX 的 AVC 表面固定 32 位：开启 GFX 时忽略色深设置，否则画面全白。
             depth = int(sub.color_depth or 32) if not use_gfx else 32
+            # 缩略视图的子系统：一开始就按缩略图矩形创建宿主窗口，避免连接后
+            # 画面按整块舞台尺寸显示（直到窗口尺寸变化才会被纠正）。
+            dx, dy, tw, th = self._screen_rect(sub)
             bk = backend_native.NativeHostBackend(
                 server, sub.user, password,
                 int(sub.width or core.DEFAULT_WIDTH), int(sub.height or core.DEFAULT_HEIGHT), self.log,
@@ -3040,8 +3053,8 @@ class App(QMainWindow):
                 use_gfx=use_gfx,
                 use_avc=bool(getattr(self.cfg, "avc", True)),
                 rdp_log=bool(getattr(self.cfg, "rdp_log", False)))
-            started = bk.start(parent_hwnd=self._stage_hwnd(), x=0, y=0,
-                               w=max(1, sw), h=max(1, sh))
+            started = bk.start(parent_hwnd=self._stage_hwnd(), x=dx, y=dy,
+                               w=max(1, tw), h=max(1, th))
         except Exception:  # noqa: BLE001
             self._connecting = False
             self._lifecycle_end()
@@ -3053,9 +3066,10 @@ class App(QMainWindow):
             self._connecting = False
             self._lifecycle_end()
             self.log.warn("原生宿主不可用，回退到覆盖窗口模式")
-            self.cfg.backend = "freerdp"
-            self._save_cfg()
-            self.on_connect()
+            # 不写成配置项的永久切换：下次仍先试原生宿主（DLL 补齐后自动恢复）。
+            # 直接调用而不是再走 on_connect：避免 activex→native 的强制转换
+            # 与 freerdp 失败回退 activex 相互递归，形成无限循环。
+            self._connect_freerdp(sub)
             return
 
         def work():
@@ -3069,7 +3083,11 @@ class App(QMainWindow):
                 self._sessions[sub.id] = bk
                 self._backend = bk
                 self._backend_sub_id = sub.id
-                self._set_embedded((0, bk.hwnd, sub, "native"))
+                # 用 embed_window 而不是直接 _set_embedded：前者会按
+                # _screen_rect() 把宿主窗口放到正确位置/尺寸（缩略视图、
+                # 舞台缩放后尤其重要），并刷新信息面板。
+                if not self.embed_window(sub):
+                    self._set_embedded((0, bk.hwnd, sub, "native"))
                 self._set_status("已连接")
                 self.log.ok(f"子系统 {sub.user} 已连接（原生子窗口）")
                 self._captured = False
@@ -3140,13 +3158,19 @@ class App(QMainWindow):
         def done(bk):
             self._connecting = False
             if bk is None:
-                self.log.warn("FreeRDP 连接失败，回退到 ActiveX")
-                self.cfg.backend = "activex"
-                self._save_cfg()
-                self.on_connect()
+                # 新界面不再使用 ActiveX / mstsc 后端：这里回退 activex 会被
+                # on_connect 强制改回 native，native 再回退 freerdp → 无限循环。
+                self.log.error(
+                    "FreeRDP 覆盖窗口连接失败（找不到 sdl-freerdp.exe 或连接超时）。\n"
+                    "原生宿主与覆盖窗口都不可用时请先运行 scripts/fetch-deps.ps1，"
+                    "或检查 native/runtime 是否完整。")
+                self._connect_cooldown_until = time.time() + 15
+                self._set_status("连接失败")
+                self._update_buttons()
                 return
             self._backend = bk
             self._backend_sub_id = sub.id
+            self._overlay_sessions[sub.id] = bk
             self._set_status("已连接")
             self.log.ok(f"子系统 {sub.user} 已连接（FreeRDP）")
             self._update_buttons()
@@ -3346,7 +3370,8 @@ class App(QMainWindow):
             return
         if self._captured:
             self.set_captured(False)
-        if self._sessions.get(sub.id) is not None:
+        if (self._sessions.get(sub.id) is not None
+                or self._overlay_sessions.get(sub.id) is not None):
             keep = not bool(getattr(self.cfg, "logoff_on_exit", False))
             if keep:
                 if not ask_yes_no(
@@ -3368,7 +3393,8 @@ class App(QMainWindow):
             try:
                 if self._embedded and self._backend_sub_id == sub.id:
                     self.detach_window()
-                live = self._sessions.pop(sub.id, None)
+                live = (self._sessions.pop(sub.id, None)
+                        or self._overlay_sessions.pop(sub.id, None))
                 try:
                     if live is not None:
                         live.stop()
@@ -3459,6 +3485,28 @@ class App(QMainWindow):
             return
         if not ask_yes_no(self, "确认", f"从列表里删除「{sub.name}」？\n（不会删除 Windows 账号）"):
             return
+        # 正在运行的会话不属于配置文件：删除前先脱离画面并优雅停掉后端，
+        # 否则窗口会隐藏但进程/连接仍在后台跑到退出程序。
+        live = self._sessions.get(sub.id) or self._overlay_sessions.get(sub.id)
+        if live is not None:
+            if self._captured and self._backend_sub_id == sub.id:
+                self.set_captured(False)
+            try:
+                embedded = self._embedded[2] if self._embedded else None
+                if embedded is not None and embedded.id == sub.id:
+                    self.detach_window()
+            except Exception:  # noqa: BLE001
+                pass
+            self._sessions.pop(sub.id, None)
+            self._overlay_sessions.pop(sub.id, None)
+            try:
+                live.stop()
+            except Exception as exc:  # noqa: BLE001
+                self.log.warn(f"{sub.name}：停止会话失败（{exc}）")
+            if self._backend is live:
+                self._backend = None
+                self._backend_sub_id = 0
+            self.log.info(f"{sub.name}：已停止运行中的会话")
         self._select_id(None)
         self.cfg.subsystems = [s for s in self.cfg.subsystems if s.id != sub.id]
         self._save_cfg()
@@ -3553,7 +3601,13 @@ class App(QMainWindow):
                 bk.stop()
             except Exception as exc:  # noqa: BLE001
                 self.log.warn(f"停止会话 {sid} 失败：{exc}")
+        for sid, bk in list(self._overlay_sessions.items()):
+            try:
+                bk.stop()
+            except Exception as exc:  # noqa: BLE001
+                self.log.warn(f"停止覆盖窗口会话 {sid} 失败：{exc}")
         self._sessions.clear()
+        self._overlay_sessions.clear()
         self._backend = None
         self._backend_sub_id = 0
         self._embedded = None
@@ -3595,12 +3649,18 @@ class App(QMainWindow):
                 live.stop()
             except Exception:  # noqa: BLE001
                 pass
+        for sid, live in list(self._overlay_sessions.items()):
+            try:
+                self.log.info(f"正在关闭覆盖窗口会话 {sid}…")
+                live.stop()
+            except Exception:  # noqa: BLE001
+                pass
         # 关程序时的处理取决于设置：
         #   logoff_on_close=True（默认）→ 注销，机器上不留"其他用户正在使用"
         #   logoff_on_close=False       → 保留会话，下次启动直接接回
         if bool(getattr(self.cfg, "logoff_on_close", True)):
             for item in self.cfg.subsystems:
-                if item.id in self._sessions:
+                if item.id in self._sessions or item.id in self._overlay_sessions:
                     try:
                         n = recovery.logoff_user(item.user)
                         if n:
@@ -3615,6 +3675,7 @@ class App(QMainWindow):
         else:
             self.log.info("已保留子系统会话（下次启动将直接接回）")
         self._sessions.clear()
+        self._overlay_sessions.clear()
         self._backend = None
         self._backend_sub_id = 0
         self._embedded = None
@@ -3752,6 +3813,16 @@ class SubsystemDialog(_Dialog):
                 f"读取配置出错：{core.Config.load_error}\n\n"
                 "为避免覆盖已有子系统，本次未做任何修改。\n"
                 "请检查 config.json 是否损坏（可先备份再修复）。")
+            return
+        # 账号重复时 normalize() 会把新条目的 user 改成下一个空闲账号，但
+        # Windows 账号的密码已经按输入的账号重置过了：原子系统会被改密锁死，
+        # 新条目又拿到错误的密码。必须在动 Windows 账号之前拦住。
+        existing = next((s for s in cfg.subsystems if s.user.lower() == user.lower()), None)
+        if existing is not None:
+            show_error(
+                self, "账号已存在",
+                f"账号 {user} 已经分配给子系统「{existing.name}」。\n"
+                "请换一个三位数字账号，或直接编辑该子系统。")
             return
         password = accounts.generate_password()
         existed = accounts.exists(user)
