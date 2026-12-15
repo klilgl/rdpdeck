@@ -799,7 +799,12 @@ class MonitorBadge(QWidget):
 
 
 class StageFrame(QFrame):
-    """远程桌面舞台：深色圆角底 + 网格；原生子窗口 / 覆盖窗口挂在这个 HWND 里。"""
+    """远程桌面舞台：深色底 + 网格；原生子窗口 / 覆盖窗口挂在这个 HWND 里。
+
+    舞台保持直角：登录后嵌入的原生宿主 / 覆盖窗口本身是直角矩形，
+    如果空舞台画圆角，登录前后的画面形状会突然变化。不要在这里恢复圆角，
+    除非所有后端都能一致地裁剪（目前不裁剪，避免高 DPI 锯齿和后端差异）。
+    """
 
     resized = Signal()
 
@@ -830,15 +835,14 @@ class StageFrame(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 14, 14)
         if self._compact:
             # 缩略模式只保留页面底色（与主背景一致），不画黑底/网格/边框
-            painter.fillPath(path, QColor(self._plain))
+            painter.fillRect(rect, QColor(self._plain))
             painter.end()
             return
-        painter.fillPath(path, QColor(self._stage))
-        painter.setClipPath(path)
+        painter.fillRect(rect, QColor(self._stage))
+        painter.save()
+        painter.setClipRect(rect)
         pen = QPen(QColor(self._grid))
         pen.setWidthF(1.0)
         painter.setPen(pen)
@@ -851,12 +855,12 @@ class StageFrame(QFrame):
         while y <= self.height():
             painter.drawLine(0, y, self.width(), y)
             y += step
-        painter.setClipping(False)
+        painter.restore()
         pen = QPen(QColor(self._border))
         pen.setWidthF(1.0)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(path)
+        painter.drawRect(rect)
         painter.end()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
