@@ -5044,9 +5044,23 @@ def run() -> int:
     _ACTIVE_APP = window
     if migrated:
         window.log.ok(migrated)
-    window.show()
-    code = app.exec()
-    _ACTIVE_APP = None
+    server = None
+    try:
+        from . import api as script_api
+        server = script_api.ScriptApiServer(window.log)
+        server.start()
+    except Exception as exc:  # noqa: BLE001
+        window.log.warn(f"脚本接口启动失败：{exc}")
+    try:
+        window.show()
+        code = app.exec()
+    finally:
+        _ACTIVE_APP = None
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:  # noqa: BLE001
+                pass
     return int(code)
 
 

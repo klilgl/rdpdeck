@@ -19,6 +19,8 @@
   释放→安全后才放行下次登录）
 - **连接守卫与看门狗**：连接前自检（幽灵会话/配置占用/致命事件），连接后三重断言确认
 - **代理宏**：`agent` 支持按键/前台/播放脚本，用于自动化
+- **脚本 API**：主界面运行时提供本地 HTTP JSON 接口，外部程序可按"当前活动子系统顺序"
+  调用脚本播放/状态/停止（规范见 [docs/script-api.md](docs/script-api.md)）
 
 ## 环境要求
 
@@ -53,6 +55,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-admin.ps1     # 
 > 源码运行默认启动 PySide6 新界面；想用旧 Tkinter 界面：`python entry.py --tk`
 > （或 `set RDPDECK_UI=tk`）。PySide6 未安装时会自动回退 Tkinter。
 > 重新生成界面预览图：`python docs/render_qt_preview.py`（离屏渲染，不会连接任何会话）。
+> 外部程序调用脚本：主界面运行时见 [docs/script-api.md](docs/script-api.md)，自带的验证程序是
+> `python scripts/verify_script_api.py`。
 
 > **源码克隆不需要编译原生宿主**：`fetch-deps.ps1` 会下载固定版本的发布包并解出
 > 预编译的 `rdpdeck_host.dll` 与全部运行时 DLL。只有想改 `native/src/host.cpp` 时才需要

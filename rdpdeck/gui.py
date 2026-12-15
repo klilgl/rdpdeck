@@ -3051,7 +3051,21 @@ def run() -> int:
     app = App()
     if migrated:
         app.log.ok(migrated)
-    app.mainloop()
+    server = None
+    try:
+        from . import api as script_api
+        server = script_api.ScriptApiServer(app.log)
+        server.start()
+    except Exception as exc:  # noqa: BLE001
+        app.log.warn(f"脚本接口启动失败：{exc}")
+    try:
+        app.mainloop()
+    finally:
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:  # noqa: BLE001
+                pass
     return 0
 
 

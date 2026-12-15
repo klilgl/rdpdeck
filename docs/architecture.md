@@ -20,6 +20,7 @@ RdpDeck 在 Windows 客户端版上，借助 RDPWrap 的多会话能力，把多
 | `rdpdeck/recovery.py` | 连接守卫（preflight）、注销门禁（logoff_until_ready）、自愈 |
 | `rdpdeck/watchdog.py` / `supervisor.py` | 连接后看门狗 / 进程守护 |
 | `rdpdeck/agent.py` | 会话内代理：按键/前台/播放脚本（与管理器经回环 IPC） |
+| `rdpdeck/api.py` | 本地 HTTP 脚本 API：活动子系统编号映射、脚本校验、状态/停止；外部程序入口 |
 | `rdpdeck/env.py` / `cli.py` | 环境探测 / 命令行 |
 
 ## 连接流程
@@ -43,10 +44,18 @@ qtgui 点击登录
 
 详见 `docs/wedge-analysis.md` 了解为何这些约束至关重要。
 
+## 外部脚本接口
+
+`qtgui.run()` / `gui.run()` 在窗口启动后启动 `rdpdeck/api.py` 的本地 HTTP 服务（仅
+`127.0.0.1` + 随机 token），退出时停止；操作对象是当前有活动 Windows 会话的子系统，
+编号按主界面左侧列表顺序从 1 开始。协议见 `docs/script-api.md`，验证程序见
+`scripts/verify_script_api.py`。
+
 ## 配置与数据
 
 - 配置目录：`%ProgramData%\RdpDeck`（或 beta 变体）。
 - `config.json`：子系统列表、后端选择、会话策略；密码以 DPAPI 加密（**绑机器/用户**）。
+- `api.json`：主界面运行时写入的本地脚本接口端口与随机 token（退出时删除）。
 - 运行时 DLL 在 `native/runtime/`（不提交，见 `scripts/fetch-deps.ps1`）。
 
 ## 构建
