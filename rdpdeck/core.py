@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import ClassVar
 
 APP = "RdpDeck"
-DEFAULT_WIDTH = 1280
-DEFAULT_HEIGHT = 720
+DEFAULT_WIDTH = 1920
+DEFAULT_HEIGHT = 1080
 
 
 def _data_dir_name() -> str:

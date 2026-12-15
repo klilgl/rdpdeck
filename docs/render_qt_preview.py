@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """离线渲染 PySide6 界面预览图（docs/ui-qt-preview-a.png / -c.png）。
 
 安全性：
@@ -83,11 +83,11 @@ def _write_demo_config() -> None:
     """写一份与设计稿一致的演示配置（3 个子系统，001 已登录运行中）。"""
     subs = [
         core.Subsystem(id=1, name="001", user="004", watch_exe="NRC-Win64-Shipping.exe",
-                       mem_limit_mb=8192, width=1280, height=720),
+                       mem_limit_mb=8192, width=1920, height=1080),
         core.Subsystem(id=2, name="002", user="002", watch_exe="NRC-Win64-Shipping.exe",
-                       mem_limit_mb=8192, width=1280, height=720),
+                       mem_limit_mb=8192, width=1920, height=1080),
         core.Subsystem(id=3, name="003", user="003", watch_exe="NRC-Win64-Shipping.exe",
-                       mem_limit_mb=8192, width=1280, height=720),
+                       mem_limit_mb=8192, width=1920, height=1080),
     ]
     cfg = core.Config(ui_theme="a", subsystems=subs)
     cfg.normalize()
@@ -102,7 +102,7 @@ class _PreviewLive:
         self._host = self
 
     def stats(self) -> tuple[int, int, int]:
-        return (1280, 720, 1024)
+        return (1920, 1080, 1024)
 
     def counters(self) -> list[int]:
         # [收到鼠标, 收到键盘, 已发鼠标, 已发键盘, SetFocus, 绘制次数, 真实画面帧数]
@@ -188,3 +188,4 @@ if __name__ == "__main__":
     finally:
         shutil.rmtree(_PREVIEW_HOME, ignore_errors=True)
         shutil.rmtree(_PREVIEW_FONTS, ignore_errors=True)
+

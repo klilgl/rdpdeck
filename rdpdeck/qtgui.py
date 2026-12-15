@@ -104,20 +104,22 @@ HELP_TEXT = """\
 这台电脑可以同时登录多个 Windows 账号，每个账号有自己独立的桌面，
 我们把它叫做一个「子系统」。RdpDeck 帮你管理这些桌面。
 
-【六个动作】
+【四个动作】
 
-登录        为选中账号建立桌面。会在界面里打开一个远程桌面画面，
+登录        为选中账号建立桌面，画面原生嵌入界面（FreeRDP，1080p），
             等 10~20 秒，列表状态变成「已登录」。
 打开程序    在它的桌面里启动你配置的 exe。
 关闭程序    只结束那个 exe，桌面还在，可以再打开。
 退出登录    关闭整个桌面，里面的程序全部结束（相当于注销这个账号）。
-打开窗口    把远程桌面窗口拉到眼前，让你亲眼看。
-收起窗口    再把它收回屏幕外 / 画面区。
+
+【画面调整】
+
+显示缩略 / 显示完整   把画面缩成缩略图（右侧显示信息面板）；再点回到完整画面。
+详细数据             在画面右侧显示 / 隐藏详细数据（会话、进程、内存、帧率等）。
 
 【注意】
 
-· 画面收在屏幕外时，里面的程序照常运行，画面区预览也照常刷新。
-· 不要最小化远程桌面窗口，最小化会让它停止渲染；用「收起窗口」代替。
+· 画面始终原生嵌入界面，不支持弹出 / 收起成独立窗口。
 · 连接、打开程序、退出登录都需要管理员权限（界面左侧会显示管理员徽标）。
 · 鼠标默认处于「释放」状态，按热键（默认 F9）或点工具栏「接管鼠标」后
   才能操作子系统画面；再按一次释放。
@@ -456,6 +458,15 @@ def _paint_icon(painter: QPainter, name: str, color: str, size: float) -> None:
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(QRectF(0, 0, 24, 24), Qt.AlignmentFlag.AlignCenter, "?")
+    elif name == "thumb":
+        painter.drawRoundedRect(QRectF(3, 4, 18, 14), 2, 2)
+        painter.drawRoundedRect(QRectF(10.5, 10.5, 7.5, 5.5), 1, 1)
+    elif name == "info":
+        painter.drawEllipse(QPointF(12, 12), 9, 9)
+        painter.drawLine(QPointF(12, 11), QPointF(12, 17))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawEllipse(QPointF(12, 7.6), 1.25, 1.25)
     elif name == "more":
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(col)
@@ -1076,6 +1087,7 @@ class App(QMainWindow):
         self.preview_on = not self._preview     # tk.BooleanVar → 普通 bool
         self._rows: dict[int, tuple[core.Subsystem, int | None, int | None]] = {}
         self._selected_id: int | None = None
+        self._detail_on = False              # 「详细数据」面板是否显示（独立于缩略）
         self._cards: dict[int, SubsystemCard] = {}
         self._log_lines: list[tuple[str, str, str]] = []
         self._preview_for: int | None = None
@@ -1327,19 +1339,23 @@ class App(QMainWindow):
         stop = self._button("关闭程序", "toolButton", "close", "TEXT", 13)
         stop.setToolTip("只结束子系统里的程序，桌面保留")
         stop.clicked.connect(self.on_stop)
-        open_window = self._button("打开窗口", "toolButton", "window", "TEXT", 13)
-        open_window.setToolTip("把远程桌面窗口拉到眼前")
-        open_window.clicked.connect(self.on_open_window)
+        compact = self._button("显示缩略", "toolButton", "thumb", "TEXT", 13)
+        compact.setToolTip("切换完整画面 / 缩略视图（缩略时右侧显示信息面板）")
+        compact.clicked.connect(self.toggle_compact)
+        detail = self._button("详细数据", "toolButton", "info", "TEXT", 13)
+        detail.setToolTip("显示 / 隐藏详细数据（会话、进程、内存、帧率等）")
+        detail.clicked.connect(self.toggle_detail)
         more = self._button("", "moreButton", "more", "MUTED", 16)
         more.setFixedSize(36, 36)
-        more.setToolTip("更多操作：缩略 / 弹出 / 脚本 / 截图 / 改密码 / 删除")
+        more.setToolTip("更多操作：脚本 / 模拟点击 / 截图 / 改密码 / 删除")
         more.clicked.connect(self._show_more_menu)
         for key, button in (("start", start), ("stop", stop),
-                            ("open_window", open_window), ("more", more)):
+                            ("compact", compact), ("detail", detail), ("more", more)):
             self.buttons[key] = button
         bh.addWidget(start)
         bh.addWidget(stop)
-        bh.addWidget(open_window)
+        bh.addWidget(compact)
+        bh.addWidget(detail)
         bh.addWidget(more)
         bh.addStretch(1)
         capture = self._button("接管鼠标", "captureButton")
@@ -1899,8 +1915,10 @@ class App(QMainWindow):
         if sub is None:
             return
         menu = QMenu(self)
-        action = menu.addAction("展开为完整画面" if getattr(sub, "compact", False) else "缩略显示")
+        action = menu.addAction("显示完整画面" if getattr(sub, "compact", False) else "显示缩略视图")
         action.triggered.connect(self.toggle_compact)
+        action = menu.addAction("隐藏详细数据" if getattr(self, "_detail_on", False) else "显示详细数据")
+        action.triggered.connect(self.toggle_detail)
         depth = 32 if int(getattr(sub, "color_depth", 32) or 32) == 16 else 16
         action = menu.addAction(f"切换到 {depth} 位色深（需重新登录生效）")
         action.triggered.connect(self.toggle_color_depth)
@@ -1922,11 +1940,10 @@ class App(QMainWindow):
             action.triggered.connect(handler)
             return action
 
-        add("展开为完整画面" if (sub is not None and getattr(sub, "compact", False))
-            else "缩略显示", self.toggle_compact, sub is not None)
-        add("弹出画面（脱离嵌入）" if self._embedded else "贴回画面",
-            self.toggle_popout, sub is not None)
-        add("收起窗口", self.on_hide_window, sub is not None)
+        add("显示完整画面" if (sub is not None and getattr(sub, "compact", False))
+            else "显示缩略视图", self.toggle_compact, sub is not None)
+        add("隐藏详细数据" if getattr(self, "_detail_on", False) else "显示详细数据",
+            self.toggle_detail, sub is not None)
         menu.addSeparator()
         add("脚本…", self.on_script_tool, sub is not None)
         add("模拟点击…", self.on_click_tool, sub is not None)
@@ -1987,7 +2004,7 @@ class App(QMainWindow):
         if not sub:
             for key in ("login",):
                 self.buttons[key].setEnabled(True)
-            for key in ("logoff", "start", "stop", "open_window", "capture", "more"):
+            for key in ("logoff", "start", "stop", "compact", "detail", "capture", "more"):
                 self.buttons[key].setEnabled(False)
             self._refresh_status_ui(None)
             self._refresh_capture_ui()
@@ -2004,11 +2021,14 @@ class App(QMainWindow):
 
         self.buttons["login"].setEnabled(not connected)
         self.buttons["logoff"].setEnabled(connected)
-        self.buttons["open_window"].setEnabled(connected)
         self.buttons["capture"].setEnabled(backend_live)
         self.buttons["start"].setEnabled(True)
         self.buttons["stop"].setEnabled(True)
+        self.buttons["compact"].setEnabled(True)
+        self.buttons["detail"].setEnabled(True)
         self.buttons["more"].setEnabled(True)
+        self.buttons["compact"].setText("显示完整" if getattr(sub, "compact", False) else "显示缩略")
+        self.buttons["detail"].setText("隐藏详细数据" if getattr(self, "_detail_on", False) else "详细数据")
         self._refresh_capture_ui()
         self._refresh_status_ui(sub, sid=sid, pid=pid, live=live,
                                 backend_live=backend_live, connected=connected,
@@ -2020,7 +2040,7 @@ class App(QMainWindow):
                               f"按 {self.cfg.hotkey} 收回/交还鼠标")
         elif backend_live:
             self.hint_text = (f"{sub.name} 已连接（FreeRDP）→ 在桌面里打开游戏；"
-                              f"按 {self.cfg.hotkey} 弹出/贴回画面")
+                              f"按 {self.cfg.hotkey} 收回/交还鼠标")
         else:
             self.hint_text = f"{sub.name} 已登录 → 在桌面里手动打开游戏，内存上限会自动套上"
         self.top_pill.setToolTip(self.hint_text)
@@ -2071,12 +2091,12 @@ class App(QMainWindow):
         bpp = 32 if bool(getattr(self.cfg, "gfx", True)) else int(getattr(sub, "color_depth", 32) or 32)
         self._set_stage_tags(
             f"会话 #{sid}" if sid is not None else "会话 未登录",
-            f"{int(sub.width or 1280)} × {int(sub.height or 720)}",
+            f"{int(sub.width or core.DEFAULT_WIDTH)} × {int(sub.height or core.DEFAULT_HEIGHT)}",
             f"{bpp} bpp",
         )
         self._set_chip("session", f"#{sid}" if sid is not None else "未登录",
                        "" if sid is not None else "muted")
-        self._set_chip("resolution", f"{int(sub.width or 1280)} × {int(sub.height or 720)}", "")
+        self._set_chip("resolution", f"{int(sub.width or core.DEFAULT_WIDTH)} × {int(sub.height or core.DEFAULT_HEIGHT)}", "")
         fps = self._fps_last.get(sub.id)
         if live is not None and fps is not None and fps > 0.05:
             self._set_chip("fps", f"{fps:.1f} fps", "ok")
@@ -2388,17 +2408,22 @@ class App(QMainWindow):
         return f"子系统 {sub.name} 的桌面将嵌入这里"
 
     def _apply_panel(self, sub) -> None:
-        """缩略模式下把信息面板放到舞台右侧；完整模式下收起。"""
-        compact = bool(getattr(sub, "compact", False)) and self._backend is not None
-        if not compact:
+        """缩略或「详细数据」模式下把信息面板放到舞台右侧；否则收起。"""
+        compact = bool(getattr(sub, "compact", False))
+        detail = bool(getattr(self, "_detail_on", False))
+        if not (compact or detail):
             if self.info_visible:
                 self.info_frame.hide()
                 self.info_visible = False
             return
         dpr = self._stage_dpr() or 1.0
-        dx, _dy, tw, _th = self._screen_rect(sub)
-        px = int(round((dx + tw) / dpr)) + 18
         w, h = self.stage.width(), self.stage.height()
+        if compact:
+            dx, _dy, tw, _th = self._screen_rect(sub)
+            px = int(round((dx + tw) / dpr)) + 18
+        else:
+            # 完整画面 + 详细数据：面板浮在舞台右侧
+            px = max(8, w - 272 - 12)
         self.info_frame.setGeometry(px, 10, max(200, w - px - 12), max(120, h - 20))
         self.info_frame.show()
         self.info_frame.raise_()
@@ -2697,49 +2722,6 @@ class App(QMainWindow):
 
     # ---------------------------------------------------------------- 会话显示切换
 
-    def toggle_popout(self) -> None:
-        """把嵌入画面弹出 / 贴回（原生后端：隐藏 / 显示子窗口；FreeRDP：覆盖窗口）。"""
-        sub = self.selected()
-        if self._backend is not None and win32.is_window(self._backend.hwnd):
-            if self._embedded:
-                self.detach_window()
-                self.log.ok(f"{sub.name if sub else ''} 画面已弹出；再按 {self.cfg.hotkey} 可重新贴回")
-                return
-            target = sub or (self.cfg.subsystems[0] if self.cfg.subsystems else None)
-            if target is not None and self.embed_window(target):
-                self.log.ok("画面已贴回工作区")
-            else:
-                self.log.warn("贴回失败，看日志")
-            return
-
-        pid = launcher.client_pid(sub.user) if sub else None
-        if not pid:
-            for candidate in self.cfg.subsystems:
-                candidate_pid = launcher.client_pid(candidate.user)
-                if candidate_pid:
-                    sub = candidate
-                    pid = candidate_pid
-                    break
-        if not sub or not pid:
-            self.log.warn("没找到任何子系统的远程桌面窗口，先登录")
-            return
-
-        if self._embedded:
-            same = self._embedded[2].id == sub.id
-            self.detach_window()
-            if same:
-                self.log.ok(f"{sub.name} 画面已弹出，鼠标回到主系统；再按 {self.cfg.hotkey} 可重新嵌入")
-                return
-
-        if self.embed_window(sub):
-            self.log.ok(f"{sub.name} 已嵌入界面；再按 {self.cfg.hotkey} 弹出并释放鼠标")
-        else:
-            win32.park(pid)
-            self.showNormal()
-            self.raise_()
-            self.activateWindow()
-            self.log.ok("嵌入失败，已把窗口移出屏幕；再按一次尝试放回")
-
     def toggle_compact(self) -> None:
         """切换当前子系统的「完整画面 / 缩略视图」。每个子系统各自独立。"""
         sub = self.selected()
@@ -2756,6 +2738,17 @@ class App(QMainWindow):
             self._apply_panel(sub)
         self._update_buttons()
         self.log.info(f"{sub.name}：{'缩略视图' if sub.compact else '完整画面'}")
+
+    def toggle_detail(self) -> None:
+        """显示 / 隐藏「详细数据」面板（独立于缩略视图）。"""
+        sub = self.selected()
+        if sub is None:
+            self.log.warn("先选一个子系统")
+            return
+        self._detail_on = not bool(getattr(self, "_detail_on", False))
+        self._apply_panel(sub)
+        self._update_buttons()
+        self.log.info(f"{sub.name}：{'显示详细数据' if self._detail_on else '隐藏详细数据'}")
 
     def toggle_color_depth(self) -> None:
         sub = self.selected()
@@ -2867,6 +2860,11 @@ class App(QMainWindow):
         if wait > 0:
             self.log.warn(f"连接冷却中，请 {wait:.0f} 秒后再试")
             return
+        if self.cfg.backend not in ("native", "freerdp"):
+            # 新界面统一使用 FreeRDP 原生嵌入，不再使用 ActiveX / mstsc 旧后端
+            self.cfg.backend = "native"
+            self._save_cfg()
+            self.log.info("已切换为 FreeRDP 原生嵌入（native）")
         if self.cfg.backend == "native":
             self._connect_native(sub)
             return
@@ -2943,7 +2941,7 @@ class App(QMainWindow):
             depth = int(sub.color_depth or 32) if not use_gfx else 32
             bk = backend_native.NativeHostBackend(
                 server, sub.user, password,
-                int(sub.width or 1280), int(sub.height or 720), self.log,
+                int(sub.width or core.DEFAULT_WIDTH), int(sub.height or core.DEFAULT_HEIGHT), self.log,
                 color_depth=depth,
                 use_gfx=use_gfx,
                 use_avc=bool(getattr(self.cfg, "avc", True)),
@@ -3037,7 +3035,7 @@ class App(QMainWindow):
         def work():
             bk = backend.FreeRDPBackend(
                 exe, server, sub.user, password,
-                int(sub.width or 1280), int(sub.height or 720), self.log)
+                int(sub.width or core.DEFAULT_WIDTH), int(sub.height or core.DEFAULT_HEIGHT), self.log)
             if not bk.start():
                 return None
             if not bk.wait_window(45):
@@ -3206,40 +3204,6 @@ class App(QMainWindow):
         launcher.stop(pid)
         self.log.ok(f"已关闭 {sub.name} 的程序（PID {pid}）")
         self.refresh_list()
-
-    def on_open_window(self) -> None:
-        sub = self.selected()
-        if not sub:
-            return
-        pid = launcher.client_pid(sub.user)
-        if not pid:
-            show_info(self, "提示", "找不到这个子系统的桌面窗口，先点「登录」。")
-            return
-        if win32.show(pid, sub.width, sub.height, f"子系统 {sub.user}"):
-            self.log.ok(f"已打开窗口（PID {pid}）")
-        else:
-            self.log.error("打开窗口失败：确认左侧「管理员」徽标是 ✓")
-
-    def on_hide_window(self) -> None:
-        sub = self.selected()
-        if not sub:
-            return
-        # 后端持有画面：在「贴回画面区」和「弹出成独立窗口」之间切换
-        if self._backend is not None and win32.is_window(self._backend.hwnd):
-            if self._embedded:
-                self.detach_window()
-                self.log.info("已弹出为独立窗口（再点一次可贴回）")
-            elif self.embed_window(sub):
-                self.log.info("已贴回工作区")
-            else:
-                self.log.warn("贴回失败，看日志")
-            return
-        pid = launcher.client_pid(sub.user)
-        if not pid:
-            self.log.warn("这个子系统还没有运行中的窗口")
-            return
-        win32.park(pid)
-        self.log.info(f"已收起窗口（PID {pid}），程序继续在后台运行")
 
     def on_capture(self) -> None:
         sub = self.selected()
@@ -3859,9 +3823,9 @@ class SettingsDialog(_Dialog):
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(6)
             line.addWidget(_dialog_text(card, "分辨率"))
-            self.w_edit = QLineEdit(str(self.sub.width or 1280))
+            self.w_edit = QLineEdit(str(self.sub.width or core.DEFAULT_WIDTH))
             self.w_edit.setFixedWidth(64)
-            self.h_edit = QLineEdit(str(self.sub.height or 720))
+            self.h_edit = QLineEdit(str(self.sub.height or core.DEFAULT_HEIGHT))
             self.h_edit.setFixedWidth(64)
             line.addWidget(self.w_edit)
             line.addWidget(_dialog_text(card, "×"))
