@@ -76,7 +76,8 @@ def main() -> int:
     # 5) 登录强制 FreeRDP（activex -> native，并调 _connect_native）
     calls: list = []
     w.cfg.backend = "activex"
-    w._preflight = lambda _s: True
+    # preflight 现在是后台线程 + 回调：直接 stub 后台探针
+    w._preflight_probe = lambda _user: (True, "", False)
     w._cooldown_left = lambda: 0.0
     w._connect_native = lambda s: calls.append(s)
     w._connect_freerdp = lambda s: calls.append(("freerdp", s))

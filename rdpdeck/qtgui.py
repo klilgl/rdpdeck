@@ -711,6 +711,25 @@ class SubsystemCard(QFrame):
         self._bar.setVisible(bool(selected))
         _repolish_tree(self)
 
+    def update_state(self, sub: core.Subsystem, sid: int | None, pid: int | None,
+                     index: int) -> None:
+        """原地更新卡片内容（不重建控件，避免闪烁与丢失 hover/交互）。"""
+        self.sub = sub
+        self.sid = sid
+        self.pid = pid
+        self.avatar.setText(f"{index:02d}")
+        self.name_label.setText(sub.name)
+        self.sub_label.setText(f"账号 {sub.user}" if sub.user else "未设置账号")
+        if sid is None:
+            state_text, state_kind = "未登录", "idle"
+        elif pid:
+            state_text, state_kind = "运行中", "run"
+        else:
+            state_text, state_kind = "已登录", "accent"
+        self.pill.set_state(state_text, state_kind)
+        self.setToolTip(f"{sub.name} · 账号 {sub.user or '—'} · {state_text}")
+        self.updateGeometry()
+
     def resizeEvent(self, event) -> None:  # noqa: N802（Qt 命名）
         super().resizeEvent(event)
         self._bar.setGeometry(0, 9, 3, max(0, self.height() - 18))
@@ -1157,6 +1176,7 @@ class App(QMainWindow):
         self._connect_cooldown_until = 0.0
         self._recovery_tried = False
         self._waiting_recovery = False
+        self._preflight_busy = False
         self.preview_on = not self._preview     # tk.BooleanVar → 普通 bool
         self._rows: dict[int, tuple[core.Subsystem, int | None, int | None]] = {}
         self._selected_id: int | None = None
@@ -1201,18 +1221,8 @@ class App(QMainWindow):
         else:
             self.log.info("已以管理员身份运行")
 
-        # 启动自检：用与连接前相同的守卫，尽早把"服务端已损坏"暴露出来
-        try:
-            _ok, _reason, _need_reboot = recovery.preflight(
-                self.cfg.subsystems[0].user if self.cfg.subsystems else "")
-            if not _ok:
-                if _need_reboot:
-                    self.log.error(f"服务端状态异常：{_reason}")
-                    self.log.warn("在重启电脑之前，登录会被程序阻止（避免留下更多坏会话）")
-                else:
-                    self.log.warn(f"服务端状态异常：{_reason}（稍后会自动恢复）")
-        except Exception:  # noqa: BLE001
-            pass
+        # 启动自检：放到后台（wevtutil/sc 不能在 UI 线程同步跑，否则首屏卡顿）
+        self._startup_preflight()
 
         # 清理离线账号遗留的加载任务（放到后台，避免拖慢启动）
         self._run_bg(lambda: launcher.cleanup_offline_tasks(self.log))
@@ -1849,7 +1859,10 @@ class App(QMainWindow):
         self._hotkey_ready = False
         self._hotkey_logged = False
         self._hotkey_tid = None
+        self._hotkey_thread = None
         self._hotkey_applied = None
+        self._hotkey_starting = None
+        self._hotkey_gen = 0
 
     def _install_hotkey(self) -> None:
         """全局热键：收回 / 交还子系统鼠标（组合键可配置）。"""
@@ -1889,30 +1902,75 @@ class App(QMainWindow):
             return
         mods, vk = parse_hotkey(self.cfg.hotkey)
         # 热键没变就不重建线程：避免保存设置时反复启停热键线程
-        if (mods, vk) == getattr(self, "_hotkey_applied", None):
+        target = (mods, vk)
+        if target == self._hotkey_applied or target == self._hotkey_starting:
             return
-        self._hotkey_applied = (mods, vk)
-        if self._hotkey_tid:
-            win32.user32.PostThreadMessageW(self._hotkey_tid, WM_QUIT, 0, 0)
-            self._hotkey_tid = None
-        self._hotkey_ready = False
+        self._hotkey_starting = target
         self._hotkey_logged = False
+        self._hotkey_gen += 1
+        gen = self._hotkey_gen
+        combo = self.cfg.hotkey
+        # 必须先等旧线程真正退出（它会 UnregisterHotKey），否则新线程的
+        # RegisterHotKey 会因"热键已被占用"失败，且旧实现已把 applied 更新成
+        # 新值，之后永远不会再重试——热键就永久失效了。
+        self._stop_hotkey_thread()
 
         def worker():
             # 签名已在 win32 模块导入时统一设置好（运行期修改 ctypes 签名不是线程安全的）
             user32 = win32.user32
             kernel32 = win32.kernel32
-            self._hotkey_tid = kernel32.GetCurrentThreadId()
-            if not user32.RegisterHotKey(None, 1, mods | MOD_NOREPEAT, vk):
+            tid = kernel32.GetCurrentThreadId()
+            if self._hotkey_gen != gen:
                 return
+            self._hotkey_tid = tid
+            if not user32.RegisterHotKey(None, 1, mods | MOD_NOREPEAT, vk):
+                if self._hotkey_gen == gen:
+                    self._hotkey_starting = None
+                    self._hotkey_applied = None
+                    self._hotkey_ready = False
+                    self.log.warn(
+                        f"热键 {combo} 注册失败（可能被其他程序占用）；"
+                        "可在设置里换一个组合键")
+                return
+            if self._hotkey_gen != gen:
+                user32.UnregisterHotKey(None, 1)
+                if self._hotkey_tid == tid:
+                    self._hotkey_tid = None
+                return
+            # 只有真正注册成功才算"已应用"
+            self._hotkey_starting = None
+            self._hotkey_applied = target
             self._hotkey_ready = True
             msg = wt.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_HOTKEY:
                     self._hotkey_queue.put(1)
             user32.UnregisterHotKey(None, 1)
+            if self._hotkey_tid == tid:
+                self._hotkey_tid = None
 
-        threading.Thread(target=worker, daemon=True).start()
+        thread = threading.Thread(target=worker, daemon=True)
+        self._hotkey_thread = thread
+        thread.start()
+
+    def _stop_hotkey_thread(self, timeout: float = 1.0) -> None:
+        """停止旧的全局热键线程，并等它 UnregisterHotKey 完成。"""
+        thread = getattr(self, "_hotkey_thread", None)
+        tid = getattr(self, "_hotkey_tid", None)
+        if tid:
+            try:
+                win32.user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+            except Exception:  # noqa: BLE001
+                pass
+        if thread is not None and thread.is_alive():
+            try:
+                thread.join(timeout)
+            except RuntimeError:
+                pass
+        self._hotkey_thread = None
+        self._hotkey_tid = None
+        self._hotkey_ready = False
+        self._hotkey_applied = None
 
     def _refresh_hotkey_labels(self) -> None:
         """热键文本更新后同步工具栏 / 舞台提示里的键帽。"""
@@ -2035,26 +2093,33 @@ class App(QMainWindow):
         menu.exec(pos)
 
     def _apply_rows(self, rows: list) -> None:
-        """按扫描结果重建侧栏卡片（对应旧版 tree 的 delete/insert/selection_set）。"""
+        """按扫描结果更新侧栏卡片（复用已有控件，只增删/更新变化的项）。"""
         prev = self._selected_id
+        # 先把布局里的项摘下来（不删除控件），稍后按新顺序重新排。
         while self._list_layout.count():
             item = self._list_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                # 先隐藏/摘除，避免 deleteLater 生效前旧卡片短暂叠在新卡片上
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
+        new_ids = {sub.id for sub, _sid, _pid in rows}
+        old_cards = self._cards
+        for sid, card in list(old_cards.items()):
+            if sid not in new_ids:
+                card.hide()
+                card.setParent(None)
+                card.deleteLater()
         self._cards = {}
         self._rows = {sub.id: (sub, sid, pid) for sub, sid, pid in rows}
         self._count_badge.setText(str(len(rows)))
         for index, (sub, sid, pid) in enumerate(rows, 1):
-            card = SubsystemCard(sub, sid, pid, index, self._list_inner)
-            card.clicked.connect(self._on_card_clicked)
-            card.double_clicked.connect(self._on_card_double_clicked)
-            card.menu_requested.connect(self._on_card_context_menu)
+            card = old_cards.get(sub.id)
+            if card is not None:
+                card.update_state(sub, sid, pid, index)
+            else:
+                card = SubsystemCard(sub, sid, pid, index, self._list_inner)
+                card.clicked.connect(self._on_card_clicked)
+                card.double_clicked.connect(self._on_card_double_clicked)
+                card.menu_requested.connect(self._on_card_context_menu)
             self._cards[sub.id] = card
             self._list_layout.addWidget(card)
+            card.show()
         self._list_layout.addStretch(1)
         target = prev if prev in self._rows else self._first_row_id()
         self._select_id(target, notify=True, force_notify=True)
@@ -2884,18 +2949,68 @@ class App(QMainWindow):
 
     # ---------------------------------------------------------------- 连接前守卫 / 恢复等待
 
-    def _preflight(self, sub) -> bool:
-        """连接前守卫：服务端已损坏时拦住，避免把机器推进"只能重启"。"""
+    def _preflight_probe(self, user: str):
+        """在后台线程执行真正的连接前守卫（只读，不碰界面）。"""
         try:
-            ok, reason, need_reboot = recovery.preflight(sub.user)
+            return recovery.preflight(user)
         except Exception as exc:  # noqa: BLE001
             self.log.warn(f"连接前自检失败（忽略）：{exc}")
-            return True
+            return None
 
-        if ok:
+    def _startup_preflight(self) -> None:
+        """启动自检：用与连接前相同的守卫，尽早把"服务端已损坏"暴露出来。
+
+        必须在后台线程跑：preflight 会启动 sc.exe / wevtutil，在 UI 线程同步调用
+        会拖慢首屏（甚至几秒无响应）。
+        """
+        user = self.cfg.subsystems[0].user if self.cfg.subsystems else ""
+
+        def work():
+            return self._preflight_probe(user)
+
+        def done(result):
+            if not result:
+                return
+            ok, reason, need_reboot = result
+            if ok:
+                return
+            if need_reboot:
+                self.log.error(f"服务端状态异常：{reason}")
+                self.log.warn("在重启电脑之前，登录会被程序阻止（避免留下更多坏会话）")
+            else:
+                self.log.warn(f"服务端状态异常：{reason}（稍后会自动恢复）")
+
+        self._run_bg(work, done)
+
+    def _preflight(self, sub) -> None:
+        """连接前守卫（异步）：服务端已损坏时拦住，避免把机器推进"只能重启"。"""
+        if self._preflight_busy:
+            self.log.info("正在检查服务端状态，请稍候…")
+            return
+        self._preflight_busy = True
+        self.buttons["login"].setEnabled(False)
+        self._set_status(f"正在检查 {sub.user} 的服务端状态…")
+
+        def work():
+            return self._preflight_probe(sub.user)
+
+        def done(result):
+            self._preflight_busy = False
+            if result is None:
+                # 自检本身出错：沿用旧行为（忽略错误，继续尝试连接）
+                ok, reason, need_reboot = True, "", False
+            else:
+                ok, reason, need_reboot = result
+            if not ok:
+                self._handle_preflight_failure(sub, reason, need_reboot)
+                self._update_buttons()
+                return
             self._waiting_recovery = False
-            return True
+            self._after_preflight(sub)
 
+        self._run_bg(work, done)
+
+    def _handle_preflight_failure(self, sub, reason: str, need_reboot: bool) -> None:
         self._set_status("服务端状态异常，暂不连接")
         if need_reboot:
             self.log.error(f"已阻止连接：{reason}")
@@ -2907,57 +3022,21 @@ class App(QMainWindow):
                 "继续尝试会让服务端状态更糟（每次失败都会留下一个坏会话），"
                 "因此程序已阻止本次连接。\n\n"
                 "请重启电脑后重试。")
-            return False
+            return
 
         self.log.warn(f"已阻止连接：{reason}")
         self.log.info("后台每 25 秒自检一次，恢复后会在日志里提示")
         self._start_recovery_waiter(sub)
-        return False
 
-    def _start_recovery_waiter(self, sub) -> None:
-        """后台等待服务端恢复（幽灵会话通常 5–10 分钟自行消失）。"""
-        if getattr(self, "_waiting_recovery", False):
+    def _after_preflight(self, sub) -> None:
+        """守卫通过后的连接分派（之后不再有同步的 wevtutil/sc 调用）。"""
+        self._update_buttons()
+        current = self.selected()
+        if current is None or current.id != sub.id:
+            self.log.info("所选子系统已变化，本次登录已取消")
             return
-        self._waiting_recovery = True
-
-        def tick(count: int = 1) -> None:
-            if not getattr(self, "_waiting_recovery", False) or self._closing:
-                return
-            try:
-                ok, reason, need_reboot = recovery.preflight(sub.user)
-            except Exception:  # noqa: BLE001
-                ok, reason, need_reboot = False, "自检异常", False
-            if ok:
-                self._waiting_recovery = False
-                self.log.ok("服务端已恢复，可以重新点「登录」")
-                self._set_status("可以登录")
-                self._update_buttons()
-                return
-            if count % 8 == 0:
-                self.log.info(f"仍在等待服务端恢复（{reason}）")
-            QTimer.singleShot(25000, lambda: tick(count + 1))
-
-        QTimer.singleShot(25000, lambda: tick(1))
-
-    # ---------------------------------------------------------------- 登录 / 连接
-
-    def on_connect(self) -> None:
-        sub = self.selected()
-        if not sub:
-            first_id = self._first_row_id()
-            if first_id is not None:
-                self._select_id(first_id)
-                sub = self.selected()
-            if not sub:
-                self.log.warn("先在左侧选一个子系统，再点「登录」")
-                return
-        self.log.info(f"点击登录：{sub.name}（后端子 {self.cfg.backend}）")
-        if self._lifecycle_busy:
-            self.log.warn(f"{self._lifecycle_busy}进行中，请等它完成再登录（会话生命周期不能重叠）")
-            return
-        if self._connecting:
-            return
-        if not self._preflight(sub):
+        if self._lifecycle_busy or self._connecting:
+            self.log.warn("连接/拆除进行中，本次登录已取消")
             return
         self._recovery_tried = False   # 用户主动点登录，允许再试一次自愈
         wait = self._cooldown_left()
@@ -2999,6 +3078,65 @@ class App(QMainWindow):
 
         self._run_bg(work, done)
 
+    def _start_recovery_waiter(self, sub) -> None:
+        """后台等待服务端恢复（幽灵会话通常 5–10 分钟自行消失）。"""
+        if getattr(self, "_waiting_recovery", False):
+            return
+        self._waiting_recovery = True
+
+        def tick(count: int = 1) -> None:
+            if not getattr(self, "_waiting_recovery", False) or self._closing:
+                return
+
+            def work():
+                return self._preflight_probe(sub.user)
+
+            def done(result):
+                if not getattr(self, "_waiting_recovery", False) or self._closing:
+                    return
+                if result is None:
+                    ok, reason, need_reboot = False, "自检异常", False
+                else:
+                    ok, reason, need_reboot = result
+                if ok:
+                    self._waiting_recovery = False
+                    self.log.ok("服务端已恢复，可以重新点「登录」")
+                    self._set_status("可以登录")
+                    self._update_buttons()
+                    return
+                if count % 8 == 0:
+                    self.log.info(f"仍在等待服务端恢复（{reason}）")
+                QTimer.singleShot(25000, lambda: tick(count + 1))
+
+            self._run_bg(work, done)
+
+        QTimer.singleShot(25000, lambda: tick(1))
+
+    # ---------------------------------------------------------------- 登录 / 连接
+
+    def on_connect(self) -> None:
+        sub = self.selected()
+        if not sub:
+            first_id = self._first_row_id()
+            if first_id is not None:
+                self._select_id(first_id)
+                sub = self.selected()
+            if not sub:
+                self.log.warn("先在左侧选一个子系统，再点「登录」")
+                return
+        self.log.info(f"点击登录：{sub.name}（后端子 {self.cfg.backend}）")
+        if self._lifecycle_busy:
+            self.log.warn(f"{self._lifecycle_busy}进行中，请等它完成再登录（会话生命周期不能重叠）")
+            return
+        if self._connecting:
+            return
+        if self._preflight_busy:
+            self.log.info("正在检查服务端状态，请稍候…")
+            return
+        # preflight 在后台线程执行（sc.exe/wevtutil 不阻塞界面），
+        # 结果回来后由 _after_preflight 继续分发连接。
+        self._preflight(sub)
+
     def _embed_later(self, sub, delay: int = 600) -> None:
         def run() -> None:
             if self._closing:
@@ -3027,101 +3165,121 @@ class App(QMainWindow):
         self._set_status(f"正在连接 {sub.user} …")
         self.log.info(f"准备原生宿主：{sub.user}")
 
-        try:
-            # 关键：先把该账号残留的"断开"会话清掉，否则连接会卡在激活阶段
-            cleaned = recovery.prepare_connect(
-                sub.user, self.log.info,
-                logoff=bool(getattr(self.cfg, "logoff_on_exit", False)))
+        logoff = bool(getattr(self.cfg, "logoff_on_exit", False))
+
+        def prepare():
+            # 关键：先把该账号残留的"断开"会话清掉，否则连接会卡在激活阶段。
+            # prepare_connect 可能注销会话并等待配置卸载（可达数十秒），必须在
+            # 后台线程执行，否则界面会冻结。
+            return recovery.prepare_connect(sub.user, self.log.info, logoff=logoff)
+
+        def prepared(cleaned):
+            if cleaned is None:
+                # prepare_connect 抛异常（_run_bg 已写日志）：收尾并释放生命周期锁
+                self._connecting = False
+                self._lifecycle_end()
+                self._update_buttons()
+                return
+            current = self.selected()
+            if current is None or current.id != sub.id:
+                self._connecting = False
+                self._lifecycle_end()
+                self.log.info("所选子系统已变化，取消本次连接")
+                self._update_buttons()
+                return
             if cleaned:
                 self.log.ok(f"已清理 {cleaned} 个残留会话")
-            number = int(sub.user) if core.is_subsystem_user(sub.user) else 1
-            server = (sub.host or "").strip() or f"127.0.0.{2 + (number % 200)}"
-            password = core.unprotect(sub.password) if sub.password else ""
+            try:
+                number = int(sub.user) if core.is_subsystem_user(sub.user) else 1
+                server = (sub.host or "").strip() or f"127.0.0.{2 + (number % 200)}"
+                password = core.unprotect(sub.password) if sub.password else ""
 
-            self.stage.update()   # 对应 Tk 的 update_idletasks：确保舞台 HWND 已就绪
-            _x0, _y0, sw, sh = self._stage_physical()
-            use_gfx = bool(getattr(self.cfg, "gfx", True))
-            # RDPGFX 的 AVC 表面固定 32 位：开启 GFX 时忽略色深设置，否则画面全白。
-            depth = int(sub.color_depth or 32) if not use_gfx else 32
-            # 缩略视图的子系统：一开始就按缩略图矩形创建宿主窗口，避免连接后
-            # 画面按整块舞台尺寸显示（直到窗口尺寸变化才会被纠正）。
-            dx, dy, tw, th = self._screen_rect(sub)
-            bk = backend_native.NativeHostBackend(
-                server, sub.user, password,
-                int(sub.width or core.DEFAULT_WIDTH), int(sub.height or core.DEFAULT_HEIGHT), self.log,
-                color_depth=depth,
-                use_gfx=use_gfx,
-                use_avc=bool(getattr(self.cfg, "avc", True)),
-                rdp_log=bool(getattr(self.cfg, "rdp_log", False)))
-            started = bk.start(parent_hwnd=self._stage_hwnd(), x=dx, y=dy,
-                               w=max(1, tw), h=max(1, th))
-        except Exception:  # noqa: BLE001
-            self._connecting = False
-            self._lifecycle_end()
-            self.log.error("启动原生宿主异常：\n" + traceback.format_exc())
-            self._update_buttons()
-            return
-
-        if not started:
-            self._connecting = False
-            self._lifecycle_end()
-            self.log.warn("原生宿主不可用，回退到覆盖窗口模式")
-            # 不写成配置项的永久切换：下次仍先试原生宿主（DLL 补齐后自动恢复）。
-            # 直接调用而不是再走 on_connect：避免 activex→native 的强制转换
-            # 与 freerdp 失败回退 activex 相互递归，形成无限循环。
-            self._connect_freerdp(sub)
-            return
-
-        def work():
-            return bk.wait_window(45)
-
-        def done(hwnd):
-            self._connecting = False
-            self._lifecycle_end()
-            if hwnd:
-                self._recovery_tried = False
-                self._sessions[sub.id] = bk
-                self._backend = bk
-                self._backend_sub_id = sub.id
-                # 用 embed_window 而不是直接 _set_embedded：前者会按
-                # _screen_rect() 把宿主窗口放到正确位置/尺寸（缩略视图、
-                # 舞台缩放后尤其重要），并刷新信息面板。
-                if not self.embed_window(sub):
-                    self._set_embedded((0, bk.hwnd, sub, "native"))
-                self._set_status("已连接")
-                self.log.ok(f"子系统 {sub.user} 已连接（原生子窗口）")
-                self._captured = False
-                self._update_buttons()
-                # 登录后是否自动接管，由设置项「登录时自动接管鼠标」决定。
-                if bool(getattr(self.cfg, "capture_on_connect", False)):
-                    self.set_captured(True, warp=True)
-                    self.log.info("已按设置自动接管鼠标")
-                else:
-                    self.set_captured(False)
-                    self.log.info(f"鼠标未接管：按 {self.cfg.hotkey} 或点「接管鼠标」进入")
-                self._start_connect_watchdog(sub, bk)
-                self._not_ready.add(sub.id)   # 就绪前禁止拆除（保护初始化窗口）
-                return
-
-            err = bk.last_error() or ""
-            bk.stop()
-            recovery.note_connect_result(False)
-            self._connect_cooldown_until = time.time() + 6   # 断开后冷却，避免立即重连
-
-            # 服务端会话卡住：只诊断，不再自动重试（每次失败都会留下幽灵会话）。
-            if recovery.is_activation_timeout(err):
-                self.log.error(
-                    "服务端会话卡住了（激活超时 0x0002001C）。"
-                    "每次失败都会留下一个查询中的会话，因此不再自动重试——请重启电脑后恢复。")
-                self._connect_cooldown_until = time.time() + 30
+                self.stage.update()   # 对应 Tk 的 update_idletasks：确保舞台 HWND 已就绪
+                use_gfx = bool(getattr(self.cfg, "gfx", True))
+                # RDPGFX 的 AVC 表面固定 32 位：开启 GFX 时忽略色深设置，否则画面全白。
+                depth = int(sub.color_depth or 32) if not use_gfx else 32
+                # 缩略视图的子系统：一开始就按缩略图矩形创建宿主窗口，避免连接后
+                # 画面按整块舞台尺寸显示（直到窗口尺寸变化才会被纠正）。
+                dx, dy, tw, th = self._screen_rect(sub)
+                bk = backend_native.NativeHostBackend(
+                    server, sub.user, password,
+                    int(sub.width or core.DEFAULT_WIDTH),
+                    int(sub.height or core.DEFAULT_HEIGHT), self.log,
+                    color_depth=depth,
+                    use_gfx=use_gfx,
+                    use_avc=bool(getattr(self.cfg, "avc", True)),
+                    rdp_log=bool(getattr(self.cfg, "rdp_log", False)))
+                started = bk.start(parent_hwnd=self._stage_hwnd(), x=dx, y=dy,
+                                   w=max(1, tw), h=max(1, th))
+            except Exception:  # noqa: BLE001
+                self._connecting = False
+                self._lifecycle_end()
+                self.log.error("启动原生宿主异常：\n" + traceback.format_exc())
                 self._update_buttons()
                 return
 
-            self._connect_cooldown_until = time.time() + 15
-            self.log.warn(f"连接失败：{err}")
-            self._update_buttons()
+            if not started:
+                self._connecting = False
+                self._lifecycle_end()
+                self.log.warn("原生宿主不可用，回退到覆盖窗口模式")
+                # 不写成配置项的永久切换：下次仍先试原生宿主（DLL 补齐后自动恢复）。
+                # 直接调用而不是再走 on_connect：避免 activex→native 的强制转换
+                # 与 freerdp 失败回退 activex 相互递归，形成无限循环。
+                self._connect_freerdp(sub)
+                return
 
-        self._run_bg(work, done)
+            def work():
+                return bk.wait_window(45)
+
+            def done(hwnd):
+                self._connecting = False
+                self._lifecycle_end()
+                if hwnd:
+                    self._recovery_tried = False
+                    self._sessions[sub.id] = bk
+                    self._backend = bk
+                    self._backend_sub_id = sub.id
+                    # 用 embed_window 而不是直接 _set_embedded：前者会按
+                    # _screen_rect() 把宿主窗口放到正确位置/尺寸（缩略视图、
+                    # 舞台缩放后尤其重要），并刷新信息面板。
+                    if not self.embed_window(sub):
+                        self._set_embedded((0, bk.hwnd, sub, "native"))
+                    self._set_status("已连接")
+                    self.log.ok(f"子系统 {sub.user} 已连接（原生子窗口）")
+                    self._captured = False
+                    self._update_buttons()
+                    # 登录后是否自动接管，由设置项「登录时自动接管鼠标」决定。
+                    if bool(getattr(self.cfg, "capture_on_connect", False)):
+                        self.set_captured(True, warp=True)
+                        self.log.info("已按设置自动接管鼠标")
+                    else:
+                        self.set_captured(False)
+                        self.log.info(f"鼠标未接管：按 {self.cfg.hotkey} 或点「接管鼠标」进入")
+                    self._start_connect_watchdog(sub, bk)
+                    self._not_ready.add(sub.id)   # 就绪前禁止拆除（保护初始化窗口）
+                    return
+
+                err = bk.last_error() or ""
+                bk.stop()
+                recovery.note_connect_result(False)
+                self._connect_cooldown_until = time.time() + 6   # 断开后冷却，避免立即重连
+
+                # 服务端会话卡住：只诊断，不再自动重试（每次失败都会留下幽灵会话）。
+                if recovery.is_activation_timeout(err):
+                    self.log.error(
+                        "服务端会话卡住了（激活超时 0x0002001C）。"
+                        "每次失败都会留下一个查询中的会话，因此不再自动重试——请重启电脑后恢复。")
+                    self._connect_cooldown_until = time.time() + 30
+                    self._update_buttons()
+                    return
+
+                self._connect_cooldown_until = time.time() + 15
+                self.log.warn(f"连接失败：{err}")
+                self._update_buttons()
+
+            self._run_bg(work, done)
+
+        self._run_bg(prepare, prepared)
 
     def _connect_freerdp(self, sub) -> None:
         """用 FreeRDP 建立会话并贴到画面区（覆盖窗口；输入走原生）。"""
@@ -3204,36 +3362,54 @@ class App(QMainWindow):
 
         def tick() -> None:
             # 会话已被拆除/替换（用户手动退出等）就不再观察
-            if self._sessions.get(sub.id) is not bk:
+            if self._closing or self._sessions.get(sub.id) is not bk:
                 return
             elapsed = time.time() - started
-            obs = self._watchdog_observation(sub, bk, elapsed)
-            verdict = wd.decide(obs)
-            if verdict == wd.OK:
-                self._not_ready.discard(sub.id)
-                recovery.note_connect_result(True)
-                self.log.ok(f"{sub.name} 会话已就绪（看门狗 {elapsed:.1f}s）")
-                # native 后端不经过 launcher 的连接编排，这里必须补上"拉起会话内代理"。
-                self._ensure_agent_async(sub)
-                return
-            if verdict != wd.PENDING:
-                self._watchdog_fail(sub, bk, wd.describe(verdict))
-                return
-            QTimer.singleShot(500, tick)
+
+            def work():
+                # WTS / wevtutil 读观察放后台，避免 UI 线程卡顿。
+                try:
+                    return self._watchdog_observation(sub, elapsed)
+                except Exception as exc:  # noqa: BLE001
+                    self.log.warn(f"看门狗采样失败（{exc}）")
+                    return None
+
+            def done(obs):
+                if self._closing or self._sessions.get(sub.id) is not bk:
+                    return
+                if obs is None:
+                    QTimer.singleShot(500, tick)
+                    return
+                # 原生宿主计数只能在主线程读：后台采样期间用户可能已经
+                # 断开/销毁宿主，跨线程访问会竞态（use-after-free）。
+                frames, colors = self._host_frame_counters(bk)
+                observation = wd.Observation(
+                    elapsed=obs["elapsed"],
+                    session_present=obs["session_present"],
+                    session_active=obs["session_active"],
+                    session_query=obs["session_query"],
+                    frames=frames, colors=colors,
+                    init_failure_age=obs["init_failure_age"])
+                verdict = wd.decide(observation)
+                if verdict == wd.OK:
+                    self._not_ready.discard(sub.id)
+                    recovery.note_connect_result(True)
+                    self.log.ok(f"{sub.name} 会话已就绪（看门狗 {elapsed:.1f}s）")
+                    # native 后端不经过 launcher 的连接编排，这里必须补上"拉起会话内代理"。
+                    self._ensure_agent_async(sub)
+                    return
+                if verdict != wd.PENDING:
+                    self._watchdog_fail(sub, bk, wd.describe(verdict))
+                    return
+                QTimer.singleShot(500, tick)
+
+            self._run_bg(work, done)
 
         QTimer.singleShot(500, tick)
 
-    def _watchdog_observation(self, sub, bk, elapsed: float):
-        """采集一次现场观察（全部来自现有能力，不需要管理员）。"""
-        from . import watchdog as wd
-
-        try:
-            sessions = recovery.sessions_for_user(sub.user)
-        except Exception:  # noqa: BLE001
-            sessions = []
-        active = any(s.get("state") == "活动" for s in sessions)
-        query = any(s.get("state") in ("查询中", "初始化") for s in sessions)
-
+    @staticmethod
+    def _host_frame_counters(bk) -> tuple[int, int]:
+        """读原生宿主的帧计数（必须在主线程调用）。"""
         frames, colors = 0, 0
         hostobj = getattr(bk, "_host", None)
         if hostobj is not None:
@@ -3242,6 +3418,17 @@ class App(QMainWindow):
                 colors = hostobj.frame_stats()[0]   # 帧缓冲不同颜色数
             except Exception:  # noqa: BLE001
                 pass
+        return frames, colors
+
+    @staticmethod
+    def _watchdog_observation(sub, elapsed: float) -> dict:
+        """采集一份现场观察里可在后台线程完成的部分（WTS / 事件日志）。"""
+        try:
+            sessions = recovery.sessions_for_user(sub.user)
+        except Exception:  # noqa: BLE001
+            sessions = []
+        active = any(s.get("state") == "活动" for s in sessions)
+        query = any(s.get("state") in ("查询中", "初始化") for s in sessions)
 
         # 只看"本次连接期间新出现"的会话初始化失败（事件 36）
         age = None
@@ -3250,10 +3437,13 @@ class App(QMainWindow):
             if a is not None and a <= elapsed + 1.0:
                 age = a
 
-        return wd.Observation(
-            elapsed=elapsed, session_present=bool(sessions),
-            session_active=active, session_query=query,
-            frames=frames, colors=colors, init_failure_age=age)
+        return {
+            "elapsed": elapsed,
+            "session_present": bool(sessions),
+            "session_active": active,
+            "session_query": query,
+            "init_failure_age": age,
+        }
 
     def _watchdog_fail(self, sub, bk, reason: str) -> None:
         """会话没建成：主动断开并收紧状态，不再盲等超时。"""
@@ -4199,6 +4389,9 @@ class ScriptDialog(_Dialog):
         self._alive = True
         self._cleaned = False
         self._logged_failure = False
+        self._starting = False
+        self._polling = False
+        self._gen = 0
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1000)
         self._poll_timer.timeout.connect(self._poll_tick)
@@ -4424,6 +4617,8 @@ class ScriptDialog(_Dialog):
             _repolish_tree(self.status)
 
     def start(self) -> None:
+        if not self._alive or self._starting:
+            return
         if not self.steps:
             show_info(self, "提示", "先添加步骤")
             return
@@ -4434,51 +4629,90 @@ class ScriptDialog(_Dialog):
             show_error(self, "参数错误", "抖动/随机延时必须是整数")
             return
         once = bool(self.once_box.isChecked())
-        reply = launcher.agent_request(self.sid, {
-            "cmd": "play", "steps": self.steps, "jitter": jitter,
+        payload = {
+            "cmd": "play", "steps": list(self.steps), "jitter": jitter,
             "delay_min": 0, "delay_max": delay, "once": once,
-        }, timeout=10)
-        if not reply:
-            show_error(
-                self, "启动失败",
-                "会话内代理没有响应。\n\n"
-                "刚登录时它需要几秒才起来；若一直如此，请重新登录该子系统后再试。\n"
-                "（日志里会出现「会话内代理没有启动」的提示）")
-            return
-        if not reply.get("ok"):
-            show_error(self, "启动失败", str(reply))
-            return
-        mouse = "Interception" if reply.get("mouse") else "SendInput"
-        keyboard = "Interception" if reply.get("keyboard") else "SendInput"
-        mode = "一次性" if once else "循环"
-        self._logged_failure = False
-        self._set_status(f"运行中（{mode} · 鼠标 {mouse} / 键盘 {keyboard}）", "ok")
-        self.master.log.ok(f"脚本开始（{mode}）：{len(self.steps)} 步，鼠标 {mouse}，键盘 {keyboard}")
-        if mouse == "SendInput":
-            self.master.log.warn(
-                "Interception 不可用，点击会退回 SendInput：普通窗口有效，"
-                "使用原始输入的游戏可能忽略。请确认 C:\\Users\\Public\\RdpDeck\\interception.dll "
-                "存在且 Interception 驱动已安装。")
-        self._poll_timer.start()
-        self._poll_tick()
+        }
+        self._starting = True
+        self._gen += 1
+        gen = self._gen
+        self._set_status("正在启动…", "")
+
+        def work():
+            return launcher.agent_request(self.sid, payload, timeout=10)
+
+        def done(reply):
+            self._starting = False
+            if not self._alive:
+                return
+            if gen != self._gen:
+                # 启动请求还没回来用户已经点了停止/关闭：把可能刚启动的脚本停掉
+                if reply and reply.get("ok"):
+                    self.master._run_bg(
+                        lambda: launcher.agent_request(
+                            self.sid, {"cmd": "stop_play"}, timeout=3))
+                return
+            if not reply:
+                self._set_status("启动失败", "warn")
+                show_error(
+                    self, "启动失败",
+                    "会话内代理没有响应。\n\n"
+                    "刚登录时它需要几秒才起来；若一直如此，请重新登录该子系统后再试。\n"
+                    "（日志里会出现「会话内代理没有启动」的提示）")
+                return
+            if not reply.get("ok"):
+                self._set_status("启动失败", "warn")
+                show_error(self, "启动失败", str(reply))
+                return
+            mouse = "Interception" if reply.get("mouse") else "SendInput"
+            keyboard = "Interception" if reply.get("keyboard") else "SendInput"
+            mode = "一次性" if once else "循环"
+            self._logged_failure = False
+            self._set_status(f"运行中（{mode} · 鼠标 {mouse} / 键盘 {keyboard}）", "ok")
+            self.master.log.ok(
+                f"脚本开始（{mode}）：{len(self.steps)} 步，鼠标 {mouse}，键盘 {keyboard}")
+            if mouse == "SendInput":
+                self.master.log.warn(
+                    "Interception 不可用，点击会退回 SendInput：普通窗口有效，"
+                    "使用原始输入的游戏可能忽略。请确认 C:\\Users\\Public\\RdpDeck\\interception.dll "
+                    "存在且 Interception 驱动已安装。")
+            self._poll_timer.start()
+            self._poll_tick()
+
+        self.master._run_bg(work, done)
 
     def stop(self) -> None:
         self._poll_timer.stop()
-        launcher.agent_request(self.sid, {"cmd": "stop_play"})
-        self._set_status("已停止", "")
-        self.master.log.info("脚本已停止")
+        self._gen += 1
+        self._set_status("正在停止…", "")
+
+        def work():
+            return launcher.agent_request(self.sid, {"cmd": "stop_play"}, timeout=5)
+
+        def done(reply):
+            if not self._alive:
+                return
+            if reply and reply.get("ok"):
+                self._set_status("已停止", "")
+                self.master.log.info("脚本已停止")
+            else:
+                self._set_status("停止请求失败", "warn")
+
+        self.master._run_bg(work, done)
 
     # -- 运行状态回读 -------------------------------------------------
 
     def _poll_tick(self) -> None:
         """每秒后台问一次代理：到底点出去几次、走的哪条通道。"""
-        if not self._alive:
+        if not self._alive or self._polling:
             return
+        self._polling = True
         self.master._run_bg(
             lambda: launcher.agent_request(self.sid, {"cmd": "play_status"}, timeout=2),
             self._show_status)
 
     def _show_status(self, reply) -> None:
+        self._polling = False
         if not self._alive:
             return
         try:
@@ -4547,7 +4781,7 @@ class ScriptDialog(_Dialog):
             show_error(self, "读取失败", str(exc))
             return
         self.steps = list(payload.get("steps", []))
-        self.jitter_edit.setText(str(payload.get("jitter", 30)))
+        self.jitter_edit.setText(str(payload.get("jitter", 0)))
         self.delay_edit.setText(str(payload.get("delay", 5)))
         self.once_box.setChecked(bool(payload.get("once", False)))
         self._refresh()
@@ -4558,11 +4792,17 @@ class ScriptDialog(_Dialog):
             return
         self._cleaned = True
         self._alive = False
+        self._gen += 1
         self._poll_timer.stop()
-        try:
-            launcher.agent_request(self.sid, {"cmd": "stop_play"})
-        except Exception:  # noqa: BLE001
-            pass
+
+        def work():
+            try:
+                launcher.agent_request(self.sid, {"cmd": "stop_play"}, timeout=3)
+            except Exception:  # noqa: BLE001
+                pass
+
+        # 关闭对话框时不能在 UI 线程等代理回应：后台发一下即可
+        self.master._run_bg(work)
 
     def done(self, result: int) -> None:
         self._cleanup()
@@ -4576,6 +4816,7 @@ class ClickDialog(_Dialog):
         super().__init__(master, f"模拟点击 · {sub.name}")
         self.master = master
         self.sid = sid
+        self._alive = True
         self._cleaned = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 16, 18, 16)
@@ -4650,53 +4891,72 @@ class ClickDialog(_Dialog):
             self.button_box.currentText(), "left")
         return x, y, button, interval, jitter, delay
 
-    def _send(self, payload) -> dict | None:
-        reply = launcher.agent_request(self.sid, payload)
-        if not reply:
-            show_error(
-                self, "点击失败",
-                "会话内代理没有响应（多半是代理未运行）。\n"
-                "请重新登录该子系统后再试。")
-            return None
-        if not reply.get("ok"):
-            show_error(self, "点击失败", str(reply))
-            return None
-        return reply
+    def _send(self, payload, on_ok=None) -> None:
+        """后台发命令，结果回主线程处理；不阻塞界面。"""
+        def work():
+            return launcher.agent_request(self.sid, payload)
+
+        def done(reply):
+            if not self._alive:
+                return
+            if not reply:
+                show_error(
+                    self, "点击失败",
+                    "会话内代理没有响应（多半是代理未运行）。\n"
+                    "请重新登录该子系统后再试。")
+                return
+            if not reply.get("ok"):
+                show_error(self, "点击失败", str(reply))
+                return
+            if on_ok is not None:
+                on_ok(reply)
+
+        self.master._run_bg(work, done)
 
     def on_once(self) -> None:
         values = self._values()
         if not values:
             return
         x, y, button, _interval, _jitter, _delay = values
-        reply = self._send({"cmd": "click", "x": x, "y": y, "button": button})
-        if reply:
+
+        def done(reply):
             backend_name = reply.get("backend", "")
             suffix = f" [{backend_name}]" if backend_name else ""
             self.master.log.ok(f"已点击 ({x}, {y}){suffix}")
+
+        self._send({"cmd": "click", "x": x, "y": y, "button": button}, done)
 
     def on_start(self) -> None:
         values = self._values()
         if not values:
             return
         x, y, button, interval, jitter, delay = values
-        if self._send({"cmd": "click_loop", "x": x, "y": y, "button": button,
-                       "interval_ms": interval, "jitter": jitter,
-                       "delay_min": 0, "delay_max": delay}):
+
+        def done(_reply):
             self.master.log.ok(
                 f"连点开始：({x}, {y})，每 {interval} ms，抖动 {jitter} px，随机延时 0~{delay} ms")
 
+        self._send({"cmd": "click_loop", "x": x, "y": y, "button": button,
+                    "interval_ms": interval, "jitter": jitter,
+                    "delay_min": 0, "delay_max": delay}, done)
+
     def on_stop(self) -> None:
-        if self._send({"cmd": "click_stop"}):
-            self.master.log.info("连点已停止")
+        self._send({"cmd": "click_stop"},
+                   lambda _reply: self.master.log.info("连点已停止"))
 
     def _cleanup(self) -> None:
         if self._cleaned:
             return
         self._cleaned = True
-        try:
-            launcher.agent_request(self.sid, {"cmd": "click_stop"})
-        except Exception:  # noqa: BLE001
-            pass
+        self._alive = False
+
+        def work():
+            try:
+                launcher.agent_request(self.sid, {"cmd": "click_stop"}, timeout=3)
+            except Exception:  # noqa: BLE001
+                pass
+
+        self.master._run_bg(work)
 
     def done(self, result: int) -> None:
         self._cleanup()
