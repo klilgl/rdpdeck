@@ -4893,10 +4893,20 @@ class ClickDialog(_Dialog):
 
     def _send(self, payload, on_ok=None) -> None:
         """后台发命令，结果回主线程处理；不阻塞界面。"""
+        cmd = str(payload.get("cmd", ""))
+
         def work():
             return launcher.agent_request(self.sid, payload)
 
         def done(reply):
+            if self._cleaned:
+                # 对话框已关闭。若关闭时 click_loop 请求还在路上，停止请求
+                # 可能先到代理：等启动返回后补发一次 click_stop，避免连点停不下来。
+                if cmd == "click_loop" and reply and reply.get("ok"):
+                    self.master._run_bg(
+                        lambda: launcher.agent_request(
+                            self.sid, {"cmd": "click_stop"}, timeout=3))
+                return
             if not self._alive:
                 return
             if not reply:

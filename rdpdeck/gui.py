@@ -2900,6 +2900,7 @@ class ClickDialog(tk.Toplevel):
         self.transient(master)
         self.sid = sid
         self._alive = True
+        self._cleaned = False
 
         frame = ttk.Frame(self, padding=14)
         frame.pack(fill="both", expand=True)
@@ -2960,10 +2961,20 @@ class ClickDialog(tk.Toplevel):
 
     def _send(self, payload, on_ok=None) -> None:
         """后台发命令，结果回主线程处理；不阻塞界面。"""
+        cmd = str(payload.get("cmd", ""))
+
         def work():
             return launcher.agent_request(self.sid, payload)
 
         def done(reply):
+            if self._cleaned:
+                # 对话框已关闭；关闭时 click_loop 可能还没有到达代理，
+                # 等它返回后补发一次停止，避免连点停不下来。
+                if cmd == "click_loop" and reply and reply.get("ok"):
+                    self.master._run_bg(
+                        lambda: launcher.agent_request(
+                            self.sid, {"cmd": "click_stop"}, timeout=3))
+                return
             if not self._alive:
                 return
             try:
@@ -3017,6 +3028,7 @@ class ClickDialog(tk.Toplevel):
 
     def _close(self) -> None:
         self._alive = False
+        self._cleaned = True
 
         def work():
             try:
