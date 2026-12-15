@@ -1,4 +1,12 @@
-"""打包入口：默认可视化界面；传 agent 参数时作为会话内代理运行。"""
+"""打包入口：默认可视化界面（PySide6）；传 agent 参数时作为会话内代理运行。
+
+界面选择（按优先级）：
+  python entry.py                → PySide6 新界面（rdpdeck.qtgui）
+  python entry.py --tk           → 旧 Tkinter 界面（rdpdeck.gui），保底用
+  python entry.py --ui tk        → 同上（也可写 --ui=tk / --ui qt）
+  set RDPDECK_UI=tk              → 环境变量回退 Tkinter
+  PySide6 未安装时自动回退 Tkinter
+"""
 
 import os
 import sys
@@ -18,15 +26,47 @@ def _log_crash(exc: BaseException) -> None:
         pass
 
 
+def _pick_ui(args: list[str]) -> str:
+    """返回 "qt" 或 "tk"；默认 qt（新界面），可用参数/环境变量回退。"""
+    env = os.environ.get("RDPDECK_UI", "").strip().lower()
+    choice = env if env in ("qt", "tk") else "qt"
+    for index, arg in enumerate(args):
+        low = arg.lower()
+        if low == "--tk":
+            choice = "tk"
+        elif low == "--qt":
+            choice = "qt"
+        elif low == "--ui" and index + 1 < len(args):
+            choice = args[index + 1].strip().lower()
+        elif low.startswith("--ui="):
+            choice = low.split("=", 1)[1].strip()
+    return "tk" if choice == "tk" else "qt"
+
+
+def _launch_gui(args: list[str]) -> int:
+    if _pick_ui(args) == "tk":
+        from rdpdeck.gui import run
+
+        return run()
+    try:
+        from rdpdeck.qtgui import run
+    except ImportError as exc:  # PySide6 缺失：回退 Tkinter，老机器也能开
+        if not (exc.name or "").startswith("PySide6"):
+            raise
+        print(f"PySide6 不可用（{exc}），回退 Tkinter 界面", file=sys.stderr)
+        from rdpdeck.gui import run
+
+        return run()
+    return run()
+
+
 def main() -> int:
     args = sys.argv[1:]
     if args and args[0] == "agent":
         from rdpdeck import agent
 
         return agent.run()
-    from rdpdeck.gui import run
-
-    return run()
+    return _launch_gui(args)
 
 
 if __name__ == "__main__":

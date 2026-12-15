@@ -361,6 +361,8 @@ class Config:
     # False（默认）= 登录后处于"释放"态，必须按热键才接管（更安全，不会误点）。
     # True = 一连上就接管，光标立刻进入画面中心。
     capture_on_connect: bool = False
+    # 界面主题：a = 浅色「墨蓝」（默认）；c = 深色「暗夜」。见 qtgui.THEMES。
+    ui_theme: str = "a"
 
     # -- 查找 ---------------------------------------------------------
 
@@ -424,6 +426,9 @@ class Config:
         if self.backend not in ("native", "freerdp", "activex", "mstsc"):
             self.backend = "native"
             changed = True
+        if self.ui_theme not in ("a", "c"):
+            self.ui_theme = "a"
+            changed = True
         return changed
 
     # -- 存取 ---------------------------------------------------------
@@ -453,7 +458,8 @@ class Config:
                   released_input=bool(raw.get("released_input", False)),
                   logoff_on_exit=bool(raw.get("logoff_on_exit", False)),
                   logoff_on_close=bool(raw.get("logoff_on_close", True)),
-                  capture_on_connect=bool(raw.get("capture_on_connect", False)))
+                  capture_on_connect=bool(raw.get("capture_on_connect", False)),
+                  ui_theme=str(raw.get("ui_theme", "a")))
         cfg.normalize()
         return cfg
 
@@ -474,6 +480,7 @@ class Config:
              "released_input": self.released_input, "logoff_on_exit": self.logoff_on_exit,
                           "logoff_on_close": self.logoff_on_close,
              "capture_on_connect": self.capture_on_connect,
+             "ui_theme": self.ui_theme,
              "subsystems": [s.to_dict() for s in self.subsystems]},
             ensure_ascii=False,
             indent=2,

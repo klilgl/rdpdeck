@@ -44,6 +44,18 @@ out in `COMPLIANCE.md`.
 - Project: https://zlib.net/
 - Provides: `zlib.dll`
 
+## Qt for Python (PySide6) / Qt 6
+- License: **LGPLv3** (Qt for Python / PySide6; Qt 6 itself is LGPLv3 / GPLv3 / commercial)
+- Project: https://doc.qt.io/qtforpython-6/ &middot; https://www.qt.io/qt-6
+- Used by: `rdpdeck/qtgui.py` (the graphical interface). Installed via
+  `pip install PySide6` (`requirements.txt`); not committed here.
+- Release packages built with PyInstaller bundle the Qt runtime
+  (Qt6Core / Qt6Gui / Qt6Widgets, platforms plugin, etc.) inside the exe.
+  RdpDeck itself is GPLv3, so LGPLv3 PySide6 is compatible; the Qt libraries
+  remain dynamically linked and replaceable (LGPLv3 section 4). If you
+  redistribute a build, keep this notice and the LGPLv3 text (e.g. include
+  `LICENSE.LGPLv3` from the installed PySide6 package).
+
 ## Microsoft Visual C++ Runtime
 - License: Microsoft Visual C++ Redistributable terms (proprietary, redistributable)
 - Provides: `msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`

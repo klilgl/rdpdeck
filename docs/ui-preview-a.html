@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RdpDeck UI Preview</title>
+<style>
+  :root{
+    /* ===== 由脚本注入的调色板 ===== */
+    --bg:#F1F3F8; --card:#FFFFFF; --border:#E3E6EF; --text:#161A24; --muted:#6B7280;
+    --accent:#3346A8; --accent-soft:#EDEFFA; --accent-border:#D6DBF5; --hover:#F5F6FB;
+    --ok:#2E7D5B; --ok-soft:#E7F3ED; --warn:#A96A12; --warn-soft:#F8F0E3;
+    --danger:#B83A3C; --danger-soft:#F8E9E9;
+    --stage:#0B1020; --stage-border:#1A2238; --stage-grid:#141C32;
+    --stage-tag-bg:#151E35; --stage-tag-border:#263250; --stage-tag-text:#A9B6D2;
+    --stage-title:#D7DFF0; --stage-sub:#8C9AB8; --stage-icon-bg:#172036;
+    --logo:#3346A8; --chip-val-muted:#6B7280;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1280px;height:800px;overflow:hidden}
+  body{
+    font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+    background:var(--bg); color:var(--text); font-size:13px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{display:flex;width:1280px;height:800px}
+
+  /* ---------- Sidebar ---------- */
+  .side{width:272px;background:var(--card);border-right:1px solid var(--border);
+        display:flex;flex-direction:column;padding:18px 14px 14px}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 6px 14px}
+  .logo{width:34px;height:34px;border-radius:10px;background:var(--logo);
+        display:flex;align-items:center;justify-content:center;flex:none}
+  .brand-name{font-size:16px;font-weight:650;letter-spacing:.2px}
+  .brand-sub{font-size:11px;color:var(--muted);margin-top:1px}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;
+         color:var(--ok);background:var(--ok-soft);border-radius:999px;padding:3px 9px;margin:0 6px 14px;width:fit-content}
+  .dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+
+  .sec-head{display:flex;align-items:center;justify-content:space-between;
+            padding:4px 6px 8px;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.6px}
+  .sec-head .count{background:var(--hover);color:var(--muted);border-radius:999px;padding:1px 7px;font-size:10px}
+
+  .list{display:flex;flex-direction:column;gap:6px;overflow:auto;padding:2px}
+  .item{display:flex;align-items:center;gap:10px;padding:10px 11px;border-radius:11px;
+        border:1px solid transparent;cursor:pointer;position:relative}
+  .item:hover{background:var(--hover)}
+  .item.sel{background:var(--accent-soft);border-color:var(--accent-border)}
+  .item.sel::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;
+                    border-radius:3px;background:var(--accent)}
+  .avatar{width:30px;height:30px;border-radius:9px;background:var(--hover);color:var(--muted);
+          display:flex;align-items:center;justify-content:center;font-weight:650;font-size:12px;flex:none}
+  .item.sel .avatar{background:var(--card);color:var(--accent)}
+  .item-main{flex:1;min-width:0}
+  .item-name{font-weight:600;font-size:13px}
+  .item-sub{font-size:11px;color:var(--muted);margin-top:1px}
+  .pill{font-size:10px;font-weight:600;border-radius:999px;padding:2px 8px;display:inline-flex;
+        align-items:center;gap:4px;white-space:nowrap}
+  .pill.run{color:var(--ok);background:var(--ok-soft)}
+  .pill.idle{color:var(--muted);background:var(--hover)}
+
+  .side-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--border);
+             display:flex;flex-direction:column;gap:6px}
+  .btn-add{display:flex;align-items:center;justify-content:center;gap:7px;
+           border:1px dashed var(--accent-border);border-radius:10px;padding:9px;color:var(--accent);
+           font-weight:600;font-size:12.5px;background:var(--card);cursor:pointer}
+  .foot-row{display:flex;gap:6px}
+  .btn-ghost{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;
+             border:1px solid var(--border);border-radius:10px;padding:8px;
+             color:var(--muted);font-size:12px;background:var(--card);cursor:pointer}
+  .btn-ghost:hover{background:var(--hover)}
+
+  /* ---------- Main ---------- */
+  .main{flex:1;display:flex;flex-direction:column;padding:18px 20px 16px;min-width:0}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .title-wrap{display:flex;align-items:center;gap:10px;min-width:0}
+  .title{font-size:18px;font-weight:650}
+  .sub{color:var(--muted);font-size:12px}
+  .top-actions{display:flex;gap:8px;flex:none}
+  .btn{display:inline-flex;align-items:center;gap:6px;border-radius:9px;padding:8px 14px;
+       font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid transparent;white-space:nowrap}
+  .btn-primary{background:var(--accent);color:#fff}
+  .btn-outline{background:var(--card);color:var(--text);border-color:var(--border)}
+  .btn-danger{background:var(--card);color:var(--danger);border-color:var(--danger-soft)}
+  .btn-soft{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border)}
+
+  .toolbar{display:flex;align-items:center;gap:8px;margin-top:12px}
+  .toolbar .spacer{flex:1}
+  .hotkey{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+  .kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:6px;background:var(--card);
+       padding:1px 6px;font-size:10.5px;font-weight:600;color:var(--muted);font-family:Consolas,monospace}
+
+  .stage{position:relative;margin-top:12px;flex:1;min-height:0;border-radius:14px;overflow:hidden;
+         background:var(--stage);border:1px solid var(--stage-border);display:flex;align-items:center;justify-content:center}
+  .stage-grid{position:absolute;inset:0;opacity:.6;
+    background-image:linear-gradient(var(--stage-grid) 1px,transparent 1px),linear-gradient(90deg,var(--stage-grid) 1px,transparent 1px);
+    background-size:44px 44px}
+  .stage-inner{position:relative;text-align:center;color:var(--stage-sub)}
+  .stage-icon{width:52px;height:52px;margin:0 auto 12px;border-radius:14px;background:var(--stage-icon-bg);
+              display:flex;align-items:center;justify-content:center}
+  .stage-title{color:var(--stage-title);font-size:14px;font-weight:600}
+  .stage-sub{font-size:11.5px;margin-top:4px;color:var(--stage-sub)}
+  .stage-tag{position:absolute;left:14px;top:12px;display:flex;gap:6px}
+  .stage-tag span{font-size:10.5px;color:var(--stage-tag-text);background:var(--stage-tag-bg);
+                  border:1px solid var(--stage-tag-border);border-radius:7px;padding:3px 8px}
+  .stage-hint{position:absolute;right:14px;bottom:12px;display:flex;align-items:center;gap:6px;
+              font-size:10.5px;color:var(--stage-tag-text);background:var(--stage-tag-bg);
+              border:1px solid var(--stage-tag-border);border-radius:7px;padding:4px 9px}
+
+  .chips{display:flex;gap:8px;margin-top:12px}
+  .chip{display:flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--border);
+        border-radius:10px;padding:7px 11px;flex:1;min-width:0}
+  .chip-label{font-size:10.5px;color:var(--muted)}
+  .chip-val{font-size:12.5px;font-weight:600}
+  .chip-val.ok{color:var(--ok)}
+
+  .log{margin-top:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;
+       padding:9px 12px 8px;flex:none}
+  .log-head{display:flex;align-items:center;justify-content:space-between;
+            font-size:11px;color:var(--muted);font-weight:600;letter-spacing:.5px;margin-bottom:4px}
+  .log-head .right{font-weight:400;font-size:10.5px;letter-spacing:0}
+  .log-line{font-family:Consolas,"Cascadia Mono",monospace;font-size:11px;line-height:1.75;
+            color:var(--muted);display:flex;gap:8px;white-space:nowrap;overflow:hidden}
+  .log-line .t{opacity:.65;flex:none}
+  .lv{font-weight:700}
+  .lv.ok{color:var(--ok)} .lv.warn{color:var(--warn)} .lv.err{color:var(--danger)} .lv.info{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">RdpDeck</div>
+        <div class="brand-sub">多会话远程桌面管理</div>
+      </div>
+    </div>
+    <div class="badge"><span class="dot"></span>管理员</div>
+
+    <div class="sec-head"><span>子系统</span><span class="count">3</span></div>
+    <div class="list">
+      <div class="item sel">
+        <div class="avatar">01</div>
+        <div class="item-main">
+          <div class="item-name">001</div>
+          <div class="item-sub">账号 004</div>
+        </div>
+        <span class="pill run"><span class="dot"></span>运行中</span>
+      </div>
+      <div class="item">
+        <div class="avatar">02</div>
+        <div class="item-main">
+          <div class="item-name">002</div>
+          <div class="item-sub">账号 002</div>
+        </div>
+        <span class="pill idle"><span class="dot"></span>未登录</span>
+      </div>
+      <div class="item">
+        <div class="avatar">03</div>
+        <div class="item-main">
+          <div class="item-name">003</div>
+          <div class="item-sub">账号 003</div>
+        </div>
+        <span class="pill idle"><span class="dot"></span>未登录</span>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <div class="btn-add">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        添加子系统
+      </div>
+      <div class="foot-row">
+        <div class="btn-ghost">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          设置
+        </div>
+        <div class="btn-ghost">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/></svg>
+          帮助
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div class="title-wrap">
+        <div class="title">001</div>
+        <div class="sub">账号 004</div>
+        <span class="pill run"><span class="dot"></span>运行中</span>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-primary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          登录
+        </button>
+        <button class="btn btn-danger">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg>
+          退出登录
+        </button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn btn-outline">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+        打开程序
+      </button>
+      <button class="btn btn-outline">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        关闭程序
+      </button>
+      <button class="btn btn-outline">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+        打开窗口
+      </button>
+      <div class="spacer"></div>
+      <div class="hotkey">接管鼠标 <span class="kbd">F9</span></div>
+    </div>
+
+    <section class="stage">
+      <div class="stage-grid"></div>
+      <div class="stage-tag"><span>会话 #3</span><span>1280 × 720</span><span>32 bpp</span></div>
+      <div class="stage-inner">
+        <div class="stage-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8C9AB8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>
+          </svg>
+        </div>
+        <div class="stage-title">远程桌面画面</div>
+        <div class="stage-sub">子系统 001（账号 004）的桌面将嵌入这里</div>
+      </div>
+      <div class="stage-hint">按 <span class="kbd" style="background:var(--stage-tag-bg);color:var(--stage-tag-text);border-color:var(--stage-tag-border)">F9</span> 接管 / 释放鼠标</div>
+    </section>
+
+    <div class="chips">
+      <div class="chip"><div><div class="chip-label">会话</div><div class="chip-val">#3</div></div></div>
+      <div class="chip"><div><div class="chip-label">分辨率</div><div class="chip-val">1280 × 720</div></div></div>
+      <div class="chip"><div><div class="chip-label">画面帧率</div><div class="chip-val ok">32.0 fps</div></div></div>
+      <div class="chip"><div><div class="chip-label">程序</div><div class="chip-val" style="color:var(--muted)">运行中</div></div></div>
+    </div>
+
+    <section class="log">
+      <div class="log-head"><span>日志</span><span class="right">实时</span></div>
+      <div class="log-line"><span class="t">15:45:23</span><span class="lv ok">成功</span><span>子系统 004 已登录（原生子窗口）</span></div>
+      <div class="log-line"><span class="t">15:45:23</span><span class="lv info">信息</span><span>已按设置自动接管鼠标</span></div>
+      <div class="log-line"><span class="t">15:45:24</span><span class="lv info">信息</span><span>[host] channel connected: Microsoft::Windows::RDS::Graphics</span></div>
+      <div class="log-line"><span class="t">15:45:31</span><span class="lv ok">成功</span><span>001 会话已就绪（看门狗 1.0s）</span></div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

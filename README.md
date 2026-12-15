@@ -11,6 +11,8 @@
 ## 功能
 
 - **多子系统管理**：每个子系统独立账号/会话，互不干扰
+- **现代界面**：PySide6 / Qt 6 扁平界面，支持浅色「墨蓝」与深色「暗夜」主题（设置里切换，
+  保存在配置 `ui_theme`；旧 Tkinter 界面保留为回退）
 - **原生嵌入画面**：基于 FreeRDP 的原生宿主（`native/src/host.cpp`），子窗口嵌入主界面
 - **输入隔离**：Interception 驱动 + F9 接管/释放，子系统不抢主机键鼠
 - **会话生命周期**：保留会话（断开接回）/ 注销；**带门禁的注销流程**（注销→等服务端完全
@@ -42,10 +44,15 @@
 ```powershell
 git clone https://github.com/klilgl/rdpdeck.git
 cd rdpdeck
+pip install -r requirements.txt                                              # PySide6（界面依赖）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-deps.ps1    # 取回预编译的 native/runtime（含 rdpdeck_host.dll）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-env.ps1     # 自检：缺什么、下一步做什么
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-admin.ps1     # 以管理员启动（或 python entry.py 后点右上角「以管理员重启」）
 ```
+
+> 源码运行默认启动 PySide6 新界面；想用旧 Tkinter 界面：`python entry.py --tk`
+> （或 `set RDPDECK_UI=tk`）。PySide6 未安装时会自动回退 Tkinter。
+> 重新生成界面预览图：`python docs/render_qt_preview.py`（离屏渲染，不会连接任何会话）。
 
 > **源码克隆不需要编译原生宿主**：`fetch-deps.ps1` 会下载固定版本的发布包并解出
 > 预编译的 `rdpdeck_host.dll` 与全部运行时 DLL。只有想改 `native/src/host.cpp` 时才需要
@@ -85,7 +92,7 @@ cmake --build native/build --config Release
 ## 架构概览
 
 ```
-entry.py / rdpdeck.gui        主界面（Tkinter），子系统列表/画面/生命周期
+entry.py / rdpdeck.qtgui      主界面（PySide6）；rdpdeck.gui 为 Tkinter 回退
 rdpdeck.launcher / backend*   连接后端（原生 FreeRDP / 进程式）
 rdpdeck.host / native host    原生 RDP 宿主（嵌入子窗口）
 rdpdeck.win32                 Win32 会话/窗口/输入 API 封装

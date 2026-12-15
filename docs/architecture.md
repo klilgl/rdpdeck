@@ -8,7 +8,8 @@ RdpDeck 在 Windows 客户端版上，借助 RDPWrap 的多会话能力，把多
 | 模块 | 职责 |
 |---|---|
 | `entry.py` / `rdpdeck/__main__.py` | 入口 |
-| `rdpdeck/gui.py` | 主界面（Tkinter）：子系统列表、嵌入画面、登录/退出/设置、热键 |
+| `rdpdeck/qtgui.py` | 主界面（PySide6 / Qt 6）：子系统列表、嵌入画面、登录/退出/设置、热键、主题（`a` 浅色 / `c` 深色） |
+| `rdpdeck/gui.py` | 旧主界面（Tkinter）：保留为回退，`python entry.py --tk` 或 `RDPDECK_UI=tk` |
 | `rdpdeck/core.py` | 配置模型与持久化（`config.json`）；子系统定义；密码 DPAPI 加解密 |
 | `rdpdeck/accounts.py` | 本地账号管理、凭据注册（cmdkey TERMSRV） |
 | `rdpdeck/launcher.py` | 连接编排：回环别名分配（`127.0.0.(2+n)`）、会话查询、客户端进程管理 |
@@ -24,7 +25,7 @@ RdpDeck 在 Windows 客户端版上，借助 RDPWrap 的多会话能力，把多
 ## 连接流程
 
 ```
-gui 点击登录
+qtgui 点击登录
   → recovery.preflight 守卫（幽灵/配置占用/致命事件 → 拦截）
   → launcher 分配回环别名 + 注册凭据
   → backend_native 启动原生宿主（FreeRDP 连 127.0.0.x）
