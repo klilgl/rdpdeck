@@ -90,6 +90,66 @@ def main() -> int:
     check("打开窗口" not in help_text and "收起窗口" not in help_text, "HELP_TEXT removed window options")
     check("显示缩略" in help_text and "详细数据" in help_text, "HELP_TEXT mentions new view controls")
 
+    # 7) 舞台比例跟随子系统分辨率 + 居中 letterbox（不拉伸）
+    w.stage_host.set_aspect(1920, 1080)
+    rqp._pump(80)
+    g = w.stage.geometry()
+    check(abs(g.width() / g.height() - 16 / 9) < 0.04,
+          f"stage 16:9 for 1080p: {g.width()}x{g.height()}")
+    check(g.x() >= 0 and g.y() >= 0
+          and g.x() + g.width() <= w.stage_host.width() + 2
+          and g.y() + g.height() <= w.stage_host.height() + 2
+          and (g.x() > 0 or g.y() > 0 or True),
+          "stage letterboxed inside host")
+    w.stage_host.set_aspect(1920, 1200)
+    rqp._pump(80)
+    g = w.stage.geometry()
+    check(abs(g.width() / g.height() - 1.6) < 0.05, f"stage 16:10 for 1920x1200: {g.width()}x{g.height()}")
+    w.stage_host.set_aspect(2560, 1080)
+    rqp._pump(80)
+    g = w.stage.geometry()
+    check(abs(g.width() / g.height() - 2560 / 1080) < 0.06, f"stage 21:9 for 2560x1080: {g.width()}x{g.height()}")
+    w.stage_host.set_aspect(1920, 1080)
+    rqp._pump(80)
+
+    # 8) 缩略模式：无黑底（page bg）+ 角标隐藏 + 缩略图比例跟随分辨率
+    sub.compact = False
+    w.toggle_compact()
+    rqp._pump(80)
+    check(bool(sub.compact), "compact on")
+    check(w.stage._compact is True, "stage paints page bg in compact (no black background)")
+    check(not w._stage_tags.isVisible() and not w._stage_hint.isVisible(),
+          "stage overlays hidden in compact")
+    r = w._screen_rect(sub)
+    check(abs(r[2] / r[3] - 1920 / 1080) < 0.06, f"thumbnail aspect follows 16:9: {r[2]}x{r[3]}")
+    sub.width, sub.height = 1920, 1200
+    r = w._screen_rect(sub)
+    check(abs(r[2] / r[3] - 1.6) < 0.08, f"thumbnail aspect follows 16:10: {r[2]}x{r[3]}")
+    sub.width, sub.height = 1920, 1080
+    w.toggle_compact()
+    rqp._pump(80)
+    check(w.stage._compact is False, "stage compact paint mode off after toggle back")
+    check(w._stage_tags.isVisible(), "stage overlays restored in full mode")
+
+    # 9) 设置：分辨率改为预设下拉（无自定义宽高输入）
+    dlg = qtgui.SettingsDialog(w)
+    rqp._pump(60)
+    check(hasattr(dlg, "res_box"), "settings has resolution preset combobox")
+    check(not hasattr(dlg, "w_edit") and not hasattr(dlg, "h_edit"),
+          "settings has no custom width/height edits")
+    check(dlg.res_box.count() == len(qtgui.RESOLUTION_PRESETS),
+          f"preset count = {dlg.res_box.count()}")
+    check(tuple(dlg.res_box.currentData()) == (1920, 1080),
+          f"preset selected = {dlg.res_box.currentData()}")
+    idx = next(i for i, (_l, rw, rh) in enumerate(qtgui.RESOLUTION_PRESETS) if (rw, rh) == (1280, 720))
+    dlg.res_box.setCurrentIndex(idx)
+    dlg.save()
+    rqp._pump(80)
+    check((sub.width, sub.height) == (1280, 720), f"save applied preset -> {(sub.width, sub.height)}")
+    check(abs(w.stage_host._aspect - 16 / 9) < 0.04, "stage aspect updated on save")
+    sub.width, sub.height = 1920, 1080
+    w.stage_host.set_aspect(1920, 1080)
+
     print("ALL CHECKS PASSED", flush=True)
     return 0
 

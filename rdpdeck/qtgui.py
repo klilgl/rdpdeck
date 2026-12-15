@@ -129,6 +129,17 @@ UI_THEMES = ("a", "c")
 DEFAULT_THEME = "a"
 THEME_LABELS = {"a": "浅色 · 墨蓝", "c": "深色 · 暗夜"}
 
+# 子系统分辨率预设（不再提供自定义分辨率输入）：(显示名, 宽, 高)
+RESOLUTION_PRESETS: list[tuple[str, int, int]] = [
+    ("1280 × 720（720p · 16:9）", 1280, 720),
+    ("1600 × 900（900p · 16:9）", 1600, 900),
+    ("1920 × 1080（1080p · 16:9）", 1920, 1080),
+    ("1920 × 1200（16:10）", 1920, 1200),
+    ("2560 × 1440（1440p · 16:9）", 2560, 1440),
+    ("2560 × 1080（21:9 带鱼屏）", 2560, 1080),
+    ("3840 × 2160（4K · 16:9）", 3840, 2160),
+]
+
 # 配色必须与 docs/make_ui_themes.py 的 THEMES 保持同步（"a" / "c" 两套）。
 THEMES: dict[str, dict[str, str]] = {
     "a": {  # 墨蓝冷调
@@ -781,10 +792,20 @@ class StageFrame(QFrame):
         self._stage = THEMES[DEFAULT_THEME]["STAGE"]
         self._border = THEMES[DEFAULT_THEME]["STAGE_BORDER"]
         self._grid = THEMES[DEFAULT_THEME]["STAGE_GRID"]
+        self._plain = THEMES[DEFAULT_THEME]["BG"]
+        self._compact = False
 
-    def set_colors(self, stage: str, border: str, grid: str) -> None:
+    def set_colors(self, stage: str, border: str, grid: str, plain_bg: str | None = None) -> None:
         self._stage, self._border, self._grid = stage, border, grid
+        if plain_bg is not None:
+            self._plain = plain_bg
         self.update()
+
+    def set_compact(self, compact: bool) -> None:
+        """缩略模式：不画深色底/网格，避免缩略时出现大片黑底。"""
+        if self._compact != bool(compact):
+            self._compact = bool(compact)
+            self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
@@ -792,6 +813,11 @@ class StageFrame(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(rect, 14, 14)
+        if self._compact:
+            # 缩略模式只保留页面底色（与主背景一致），不画黑底/网格/边框
+            painter.fillPath(path, QColor(self._plain))
+            painter.end()
+            return
         painter.fillPath(path, QColor(self._stage))
         painter.setClipPath(path)
         pen = QPen(QColor(self._grid))
@@ -821,6 +847,50 @@ class StageFrame(QFrame):
     def moveEvent(self, event) -> None:  # noqa: N802
         super().moveEvent(event)
         self.resized.emit()
+
+
+class StageHost(QWidget):
+    """舞台容器：按子系统分辨率比例把 StageFrame 居中放进可用区域。
+
+    舞台（画面区）始终保持子系统预设分辨率的宽高比，画面只做等比缩放、不会被拉伸；
+    多出来的空间就是页面背景（不是黑边）。
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._aspect = 16.0 / 9.0
+        self.stage = StageFrame(self)
+
+    def set_aspect(self, width: int, height: int) -> None:
+        try:
+            aspect = float(width) / float(height)
+        except (TypeError, ValueError, ZeroDivisionError):
+            aspect = 16.0 / 9.0
+        if aspect <= 0.1 or aspect > 8.0:
+            aspect = 16.0 / 9.0
+        self._aspect = aspect
+        self._layout_stage()
+
+    def _layout_stage(self) -> None:
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return
+        if w / h > self._aspect:
+            sh = h
+            sw = int(round(h * self._aspect))
+        else:
+            sw = w
+            sh = int(round(w / self._aspect))
+        sw = max(1, min(w, sw))
+        sh = max(1, min(h, sh))
+        x = (w - sw) // 2
+        y = (h - sh) // 2
+        self.stage.setGeometry(x, y, sw, sh)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._layout_stage()
 
 
 class _CheckBox(QCheckBox):
@@ -1372,10 +1442,11 @@ class App(QMainWindow):
         v.addWidget(bar)
         v.addSpacing(12)
 
-        # ---- 舞台（远程桌面画面）
-        self.stage = StageFrame(main)
+        # ---- 舞台（远程桌面画面）：按子系统分辨率比例居中，等比缩放不拉伸
+        self.stage_host = StageHost(main)
+        self.stage = self.stage_host.stage
         self.stage.resized.connect(self._on_stage_resized)
-        v.addWidget(self.stage, 1)
+        v.addWidget(self.stage_host, 1)
         self._build_stage_overlays()
         self._build_info_panel()
 
@@ -1583,7 +1654,7 @@ class App(QMainWindow):
         if app is not None:
             app.setStyleSheet(build_qss(self._pal))
             app.setWindowIcon(_app_icon(self._pal["LOGO"]))
-        self.stage.set_colors(self._pal["STAGE"], self._pal["STAGE_BORDER"], self._pal["STAGE_GRID"])
+        self.stage.set_colors(self._pal["STAGE"], self._pal["STAGE_BORDER"], self._pal["STAGE_GRID"], self._pal["BG"])
         self._empty_icon.set_colors(self._pal["STAGE_ICON_BG"], self._pal["STAGE_SUB"])
         self._refresh_icons()
         self._render_logs()
@@ -1807,6 +1878,8 @@ class App(QMainWindow):
 
     def _apply_hotkey(self) -> None:
         self._refresh_hotkey_labels()
+        if self._preview:
+            return
         # 初始化窗口保护：连接/拆除期间不重启热键线程
         if getattr(self, "_connecting", False) or getattr(self, "_lifecycle_busy", None):
             self._hotkey_pending = True
@@ -1986,6 +2059,11 @@ class App(QMainWindow):
     def _on_select(self) -> None:
         """切换选中项：把画面切到该子系统的会话（没有就清空），并刷新按钮。"""
         sub = self.selected()
+        if sub is not None:
+            self.stage_host.set_aspect(sub.width or core.DEFAULT_WIDTH,
+                                       sub.height or core.DEFAULT_HEIGHT)
+        else:
+            self.stage_host.set_aspect(core.DEFAULT_WIDTH, core.DEFAULT_HEIGHT)
         if sub is not None and self._backend is not None and self._backend_sub_id != sub.id:
             self._show_session(sub)
             self.refresh_preview()
@@ -2361,13 +2439,19 @@ class App(QMainWindow):
         if not bool(getattr(sub, "compact", False)):
             return (0, 0, w, h)
         dpr = self._stage_dpr()
+        try:
+            aspect = float(getattr(sub, "width", 0) or 0) / float(getattr(sub, "height", 0) or 0)
+        except ZeroDivisionError:
+            aspect = 16.0 / 9.0
+        if aspect <= 0.1 or aspect > 8.0:
+            aspect = 16.0 / 9.0
         thumb_w = min(max(int(w * 0.42), int(round(220 * dpr))),
                       int(round(self.THUMB_MAX_W * dpr)))
-        thumb_h = int(thumb_w * 9 / 16)
+        thumb_h = int(round(thumb_w / aspect))
         margin = int(round(24 * dpr))
         if thumb_h > h - margin:
             thumb_h = max(int(round(90 * dpr)), h - margin)
-            thumb_w = int(thumb_h * 16 / 9)
+            thumb_w = int(round(thumb_h * aspect))
         inset = int(round(8 * dpr))
         return (inset, inset, thumb_w, thumb_h)
 
@@ -2375,6 +2459,11 @@ class App(QMainWindow):
         self._position_stage_overlays()
         if self._preview_pixmap is not None and self.preview_image.isVisible():
             self._rescale_preview_image()
+        # 舞台因比例/窗口尺寸变化时，同步原生/覆盖窗口（否则嵌入画面不会跟着缩放）
+        try:
+            self._sync_embedded()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _position_stage_overlays(self) -> None:
         w, h = self.stage.width(), self.stage.height()
@@ -2411,6 +2500,11 @@ class App(QMainWindow):
         """缩略或「详细数据」模式下把信息面板放到舞台右侧；否则收起。"""
         compact = bool(getattr(sub, "compact", False))
         detail = bool(getattr(self, "_detail_on", False))
+        # 缩略模式：舞台改为页面底色（不显示黑底/网格），并隐藏角标提示
+        self.stage.set_compact(compact)
+        if hasattr(self, "_stage_tags"):
+            self._stage_tags.setVisible(not compact)
+            self._stage_hint.setVisible(not compact)
         if not (compact or detail):
             if self.info_visible:
                 self.info_frame.hide()
@@ -3823,15 +3917,24 @@ class SettingsDialog(_Dialog):
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(6)
             line.addWidget(_dialog_text(card, "分辨率"))
-            self.w_edit = QLineEdit(str(self.sub.width or core.DEFAULT_WIDTH))
-            self.w_edit.setFixedWidth(64)
-            self.h_edit = QLineEdit(str(self.sub.height or core.DEFAULT_HEIGHT))
-            self.h_edit.setFixedWidth(64)
-            line.addWidget(self.w_edit)
-            line.addWidget(_dialog_text(card, "×"))
-            line.addWidget(self.h_edit)
+            self.res_box = _ComboBox(card)
+            for label, rw, rh in RESOLUTION_PRESETS:
+                self.res_box.addItem(label, (rw, rh))
+            cur = (int(self.sub.width or core.DEFAULT_WIDTH),
+                   int(self.sub.height or core.DEFAULT_HEIGHT))
+            index = next((i for i, (_l, rw, rh) in enumerate(RESOLUTION_PRESETS)
+                          if (rw, rh) == cur), -1)
+            if index < 0:
+                # 旧配置里的非预设值：选最接近的预设
+                index = min(range(len(RESOLUTION_PRESETS)),
+                            key=lambda i: abs(RESOLUTION_PRESETS[i][1] - cur[0])
+                            + abs(RESOLUTION_PRESETS[i][2] - cur[1]))
+            self.res_box.setCurrentIndex(index)
+            self.res_box.setMinimumWidth(200)
+            line.addWidget(self.res_box)
             line.addStretch(1)
             cv.addLayout(line)
+            cv.addWidget(_hint(card, "预设分辨率（16:9 等比例）；画面区按此比例缩放显示，不拉伸。更改需重新登录生效。"))
             line2 = QHBoxLayout()
             line2.setContentsMargins(0, 0, 0, 0)
             line2.setSpacing(6)
@@ -3921,12 +4024,11 @@ class SettingsDialog(_Dialog):
         target = None
         if self.sub is not None:
             target = app.cfg.find(self.sub.id) or self.sub
-            try:
-                w = max(640, min(3840, int(self.w_edit.text())))
-                h = max(480, min(2160, int(self.h_edit.text())))
-                target.width, target.height = w, h
-            except ValueError:
-                app.log.warn("分辨率必须是数字，已忽略该项")
+            res = self.res_box.currentData() if hasattr(self, "res_box") else None
+            if isinstance(res, (tuple, list)) and len(res) == 2:
+                target.width, target.height = int(res[0]), int(res[1])
+                if hasattr(app, "stage_host"):
+                    app.stage_host.set_aspect(target.width, target.height)
             # GFX 开启时色深被强制 32，不要覆盖用户原先的选择（关掉 GFX 后还要用）
             if not gfx and self.depth_box is not None:
                 target.color_depth = 16 if self.depth_box.currentText().startswith("16") else 32

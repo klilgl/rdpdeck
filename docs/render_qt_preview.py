@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """离线渲染 PySide6 界面预览图（docs/ui-qt-preview-a.png / -c.png）。
 
 安全性：
@@ -101,6 +101,19 @@ class _PreviewLive:
         self.hwnd = hwnd
         self._host = self
 
+    # 演示用：让 _sync_embedded / embed / detach 之类调用变成无害的空操作
+    def move(self, *args, **kwargs) -> None:
+        pass
+
+    def embed(self, *args, **kwargs) -> bool:
+        return True
+
+    def detach(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
     def stats(self) -> tuple[int, int, int]:
         return (1920, 1080, 1024)
 
@@ -173,6 +186,54 @@ def main() -> int:
         print(f"保存失败：{out_c}", file=sys.stderr)
         return 1
     print(f"wrote {out_c.relative_to(ROOT)}  ({pixmap.width()}×{pixmap.height()})")
+
+    # ---- 紧凑（缩略）模式预览：舞台=页面底色（无黑底），左侧缩略画面 + 右侧详细数据
+    from PySide6.QtCore import QRect, Qt  # noqa: E402
+    from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPixmap  # noqa: E402
+    from PySide6.QtWidgets import QLabel  # noqa: E402
+
+    window.set_theme("a", persist=False)
+    sub0 = subs[0]
+    sub0.compact = True
+    window._embedded = (0, fake_hwnd, sub0, "native")   # 仅演示：告诉界面"已嵌入"
+    window._backend = window._sessions[sub0.id]
+    window._set_embedded_ui()
+    window._apply_panel(sub0)
+    window._update_buttons()
+    _pump(120)
+
+    dpr = window._stage_dpr() or 1.0
+    dx, dy, tw, th = window._screen_rect(sub0)
+    thumb = QLabel(window.stage)
+    thumb.setObjectName("previewThumb")
+    thumb.setGeometry(int(dx / dpr), int(dy / dpr), int(tw / dpr), int(th / dpr))
+    pm = QPixmap(max(1, int(tw)), max(1, int(th)))
+    pm.fill(QColor("#0B1020"))
+    pt = QPainter(pm)
+    pt.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    grad = QLinearGradient(0, 0, pm.width(), pm.height())
+    grad.setColorAt(0.0, QColor("#2D3A66"))
+    grad.setColorAt(1.0, QColor("#1A2340"))
+    pt.fillRect(pm.rect(), grad)
+    pt.setPen(QColor("#C9D4EA"))
+    f = QFont("Segoe UI", int(max(10, pm.height() / 14)))
+    f.setBold(True)
+    pt.setFont(f)
+    pt.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "001 · 远程桌面（缩略）")
+    pt.end()
+    thumb.setPixmap(pm)
+    thumb.setScaledContents(True)
+    thumb.setStyleSheet("border-radius: 10px; border: 1px solid #2A3550; background: #0B1020;")
+    thumb.show()
+    _pump(150)
+    out_compact = ROOT / "docs" / "ui-qt-preview-compact.png"
+    pixmap = window.grab()
+    if not pixmap.save(str(out_compact)):
+        print(f"保存失败：{out_compact}", file=sys.stderr)
+        return 1
+    print(f"wrote {out_compact.relative_to(ROOT)}  ({pixmap.width()}×{pixmap.height()})")
+    thumb.deleteLater()
+    _pump(60)
 
     # 预览模式没有真实会话/热键/定时器：直接关闭，不走 _on_close 的注销逻辑。
     window._skip_close_handler = True
