@@ -151,6 +151,62 @@ def main() -> int:
     sub.width, sub.height = 1920, 1080
     w.stage_host.set_aspect(1920, 1080)
 
+    # 10) 脚本/连点默认点击坐标：使用接管鼠标时保存的子系统光标位置
+    w._rows[sub.id] = (sub, 3, 4321)
+    w._capture_points[sub.id] = (3, 321, 654)
+    check(w._default_click_point(sub) == (321, 654),
+          "default click point follows capture-time subsystem cursor")
+    script = qtgui.ScriptDialog(w, sub, 3)
+    check((script.x_edit.text(), script.y_edit.text()) == ("321", "654"),
+          "ScriptDialog X/Y default to capture point")
+    click = qtgui.ClickDialog(w, sub, 3)
+    check((click.x_edit.text(), click.y_edit.text()) == ("321", "654"),
+          "ClickDialog X/Y default to capture point")
+    w._capture_points[sub.id] = (99, 1, 2)
+    check(w._default_click_point(sub) == (sub.width // 2, sub.height // 2),
+          "stale capture point falls back to screen center")
+    w._capture_points.pop(sub.id, None)
+
+    # 11) 接管鼠标前通过代理读取子系统光标，并保存为该子系统/会话的快照
+    class FakeBackend:
+        hwnd = 0
+
+        def __init__(self):
+            self.modes = []
+            self.warps = 0
+
+        def set_input_mode(self, mode):
+            self.modes.append(mode)
+
+        def warp_center(self):
+            self.warps += 1
+
+    fake_backend = FakeBackend()
+    fake_cursor = {"ok": True, "x": 321, "y": 654}
+    old_agent_info = qtgui.launcher.agent_info
+    old_agent_request = qtgui.launcher.agent_request
+    qtgui.launcher.agent_info = lambda sid: {"session": sid, "port": 1,
+                                             "token": "x", "pid": 1}
+    qtgui.launcher.agent_request = lambda sid, payload, timeout=8.0: (
+        fake_cursor if payload.get("cmd") == "cursor" else {"ok": True})
+    w._backend = fake_backend
+    w._backend_sub_id = sub.id
+    w._captured = False
+    w._capture_pending = False
+    w.set_captured(True, warp=True)
+    rqp._pump(150)
+    check(w._captured is True and w._capture_points.get(sub.id) == (3, 321, 654),
+          "capture stores subsystem cursor snapshot and engages capture")
+    check(fake_backend.modes == [qtgui.host.NativeHost.CAPTURED]
+          and fake_backend.warps == 1,
+          "capture engages input mode and warps physical cursor")
+    w.set_captured(False)
+    check(w._captured is False and fake_backend.modes[-1]
+          == qtgui.host.NativeHost.RELEASED_BLOCK,
+          "release still restores released input mode")
+    qtgui.launcher.agent_info = old_agent_info
+    qtgui.launcher.agent_request = old_agent_request
+
     print("ALL CHECKS PASSED", flush=True)
     return 0
 

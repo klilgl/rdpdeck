@@ -55,6 +55,8 @@ HELP_TEXT = """\
 · 窗口收在屏幕外时，里面的程序照常运行，右侧预览也照常刷新。
 · 不要最小化远程桌面窗口，最小化会让它停止渲染；用「收起窗口」代替。
 · 连接、打开程序、退出登录都需要管理员权限（界面右上角会显示）。
+· 接管鼠标时会记录子系统内的光标位置；之后打开「脚本」或「模拟点击」，
+  默认 X / Y 就是这个位置（没有记录时使用画面中心）。
 """
 
 
@@ -175,6 +177,9 @@ class App(tk.Tk):
         """全局热键：把子系统窗口移出屏幕 / 放回来（组合键可配置）。"""
         self._hotkey_queue: queue.Queue[int] = queue.Queue()
         self._captured = False           # 鼠标是否接管在当前画面里
+        self._capture_points: dict[int, tuple[int, int, int]] = {}
+        self._capture_pending = False    # 正在读取子系统光标（接管前置动作）
+        self._capture_gen = 0
         # 生命周期串行锁：同一时刻只允许一个"连接/拆除"动作。
         # 依据：会话生命周期重叠（并发新建、拆除未完成就重连）是 wedge 的主要触发。
         self._lifecycle_busy: str | None = None
@@ -1495,17 +1500,64 @@ class App(tk.Tk):
         接管：光标被限制在画面内，所有输入转发给子系统，按热键或按钮解除。
               传入 warp=True 时顺便把光标移到画面中心（按键接管时避免光标
               停在画面外，一接管就能直接操作）。
+              接管生效前会读取子系统内的光标位置，供脚本/连点默认坐标使用。
         释放：光标自由移动（可从画面上经过）；是否转发输入由设置项
               "释放后仍可交互" 决定，默认不转发，避免误点。
         """
         sub = self.selected()
         bk = self._backend
         if bk is None or sub is None:
+            self._capture_gen += 1
+            self._capture_pending = False
             self._captured = False
             self._refresh_capture_ui()
             self.log.warn("没有可接管的画面：先登录一个子系统")
             return
 
+        if on and not self._captured:
+            self._begin_capture(sub, bk, warp)
+            return
+        if not on:
+            self._capture_gen += 1
+            self._capture_pending = False
+        self._apply_capture(sub, bk, bool(on), warp)
+
+    def _begin_capture(self, sub, bk, warp: bool) -> None:
+        """接管前先取一次子系统光标位置（不阻塞 UI）。"""
+        if self._capture_pending:
+            self.log.info("正在接管鼠标，请稍候…")
+            return
+        # 每次接管都重新取快照；取不到就回退到画面中心，不能沿用旧会话的位置。
+        self._capture_points.pop(sub.id, None)
+        session_id = self._session(sub)
+        if session_id is None or not launcher.agent_info(session_id):
+            # 代理未就绪时先接管；没有位置快照就仍用画面中心作为默认点击位置。
+            self._apply_capture(sub, bk, True, warp)
+            return
+        self._capture_pending = True
+        self._capture_gen += 1
+        gen = self._capture_gen
+
+        def work():
+            return launcher.agent_request(
+                session_id, {"cmd": "cursor"}, timeout=1.0)
+
+        def done(reply):
+            if gen != self._capture_gen:
+                return
+            self._capture_pending = False
+            if not self.winfo_exists():
+                return
+            current = self.selected()
+            if (current is None or current.id != sub.id
+                    or self._backend is not bk):
+                return
+            self._store_capture_point(sub, session_id, reply)
+            self._apply_capture(sub, bk, True, warp)
+
+        self._run_bg(work, done)
+
+    def _apply_capture(self, sub, bk, on: bool, warp: bool) -> None:
         hostlib = host.NativeHost
         if on:
             mode = hostlib.CAPTURED
@@ -1531,6 +1583,31 @@ class App(tk.Tk):
             self.log.ok(f"{sub.name}：鼠标已接管（{self.cfg.hotkey} 释放）")
         else:
             self.log.info(f"{sub.name}：鼠标已释放（{self.cfg.hotkey} 接管）")
+
+    def _store_capture_point(self, sub, session_id: int, reply) -> None:
+        if not reply or not reply.get("ok"):
+            return
+        try:
+            x = int(reply.get("x"))
+            y = int(reply.get("y"))
+        except (TypeError, ValueError):
+            return
+        width = int(getattr(sub, "width", 0) or 1280)
+        height = int(getattr(sub, "height", 0) or 720)
+        if 0 <= x < width and 0 <= y < height:
+            self._capture_points[sub.id] = (int(session_id), x, y)
+
+    def _default_click_point(self, sub) -> tuple[int, int]:
+        """脚本/连点对话框的默认点击坐标：接管时保存的子系统光标位置。"""
+        width = int(getattr(sub, "width", 0) or 1280)
+        height = int(getattr(sub, "height", 0) or 720)
+        saved = self._capture_points.get(getattr(sub, "id", None))
+        if saved is not None:
+            session_id, x, y = saved
+            if (self._session(sub) == session_id
+                    and 0 <= x < width and 0 <= y < height):
+                return x, y
+        return width // 2, height // 2
 
     def _refresh_capture_ui(self) -> None:
         if "capture" in self.buttons:
@@ -2542,8 +2619,9 @@ class ScriptDialog(tk.Toplevel):
 
         top = ttk.Frame(frame)
         top.pack(fill="x")
-        self.x_var = tk.StringVar(value=str(sub.width // 2))
-        self.y_var = tk.StringVar(value=str(sub.height // 2))
+        x0, y0 = master._default_click_point(sub)
+        self.x_var = tk.StringVar(value=str(x0))
+        self.y_var = tk.StringVar(value=str(y0))
         self.button_var = tk.StringVar(value="左键")
         # 默认不抖动：抖动是"点击位置随机偏移上限"，默认 30px 会让点击落在目标
         # 之外（游戏里的小按钮尤其明显），看起来就是"点了没反应"。
@@ -2905,8 +2983,9 @@ class ClickDialog(tk.Toplevel):
         frame = ttk.Frame(self, padding=14)
         frame.pack(fill="both", expand=True)
 
-        self.x_var = tk.StringVar(value=str(sub.width // 2))
-        self.y_var = tk.StringVar(value=str(sub.height // 2))
+        x0, y0 = master._default_click_point(sub)
+        self.x_var = tk.StringVar(value=str(x0))
+        self.y_var = tk.StringVar(value=str(y0))
         self.interval_var = tk.StringVar(value="500")
         self.button_var = tk.StringVar(value="左键")
         self.jitter_var = tk.StringVar(value="30")
