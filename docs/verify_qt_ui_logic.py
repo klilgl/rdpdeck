@@ -32,11 +32,17 @@ def main() -> int:
     w.resize(1280, 800)
     w.show()
     rqp._pump(150)
+    check(not w.buttons["login"].isEnabled(),
+          "main login is disabled until a subsystem is selected")
 
     subs = w.cfg.subsystems
     w._apply_rows([(subs[0], 3, 4321), (subs[1], None, None), (subs[2], None, None)])
     rqp._pump(80)
     sub = w.selected()
+    check(not w._list_empty.isVisible(),
+          "sidebar empty hint is hidden while subsystems exist")
+    check(w.buttons["capture"].height() == w.buttons["start"].height(),
+          "main toolbar actions share one height")
 
     # 1) 按钮集合：有 compact/detail，没有 open_window
     check("compact" in w.buttons and "detail" in w.buttons, "toolbar has compact + detail buttons")
@@ -411,6 +417,11 @@ def main() -> int:
     rqp._pump(40)
     check(popup.isVisible(), "popup can reopen after the click guard window")
     combo.hidePopup()
+    w._apply_rows([])
+    rqp._pump(60)
+    check(w._list_empty.isVisible() and not w.buttons["login"].isEnabled()
+          and "还没有子系统" in w.workspace_title.text(),
+          "main window shows an empty sidebar and disabled login without subsystems")
 
     print("ALL CHECKS PASSED", flush=True)
     return 0

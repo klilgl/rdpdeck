@@ -242,6 +242,7 @@ QLabel#sectionTitle { color: $MUTED; font-size: 11.5px; font-weight: 600; }
 QLabel#countBadge { background: $HOVER; color: $MUTED; border-radius: 8px; padding: 1px 7px; font-size: 11px; }
 QScrollArea#subScroll { background: transparent; border: none; }
 QWidget#subScrollInner { background: transparent; }
+QLabel#sidebarEmpty { color: $MUTED; font-size: 12px; padding: 20px 10px; background: transparent; }
 
 /* 状态胶囊 */
 QFrame#pill { border-radius: 9px; }
@@ -290,11 +291,15 @@ QLabel#pageSub { font-size: 12px; color: $MUTED; }
 QPushButton#btnPrimary { background: $ACCENT; color: #FFFFFF; border: 1px solid $ACCENT; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; }
 QPushButton#btnPrimary:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
 QPushButton#btnPrimary:pressed { background: $ACCENT_PRESS; border-color: $ACCENT_PRESS; }
-QPushButton#btnPrimary:disabled { background: $ACCENT_DISABLED; color: #FFFFFF; border-color: $ACCENT_DISABLED; }
+QPushButton#btnPrimary:disabled { background: $HOVER; color: $MUTED; border-color: $BORDER; }
 QPushButton#btnDanger { background: $CARD; color: $DANGER; border: 1px solid $DANGER_SOFT; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; }
 QPushButton#btnDanger:hover { background: $DANGER_SOFT; border-color: $DANGER; }
 QPushButton#btnDanger:pressed { background: $DANGER_SOFT; }
 QPushButton#btnDanger:disabled { background: $CARD; color: $MUTED; border-color: $BORDER; }
+QPushButton#btnWarn { background: $CARD; color: $WARN; border: 1px solid $WARN_SOFT; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; }
+QPushButton#btnWarn:hover { background: $WARN_SOFT; border-color: $WARN; }
+QPushButton#btnWarn:pressed { background: $WARN_SOFT; }
+QPushButton#btnWarn:disabled { background: $CARD; color: $MUTED; border-color: $BORDER; }
 QPushButton#toolButton { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 9px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; }
 QPushButton#toolButton:hover { background: $HOVER; border-color: $ACCENT_BORDER; }
 QPushButton#toolButton:pressed { background: $ACCENT_SOFT; }
@@ -302,9 +307,9 @@ QPushButton#toolButton:disabled { background: $CARD; color: $MUTED; }
 QPushButton#moreButton { background: $CARD; color: $MUTED; border: 1px solid $BORDER; border-radius: 9px; padding: 0; }
 QPushButton#moreButton:hover { background: $HOVER; color: $TEXT; border-color: $ACCENT_BORDER; }
 QPushButton#moreButton:disabled { background: $CARD; color: $MUTED; }
-QPushButton#captureButton { background: transparent; color: $MUTED; border: none; padding: 4px 2px; font-size: 11.5px; font-weight: 500; }
-QPushButton#captureButton:hover { color: $TEXT; }
-QPushButton#captureButton[captured="true"] { color: $WARN; }
+QPushButton#captureButton { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 9px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; }
+QPushButton#captureButton:hover { background: $HOVER; border-color: $ACCENT_BORDER; }
+QPushButton#captureButton[captured="true"] { color: $WARN; background: $WARN_SOFT; border-color: $WARN_SOFT; }
 QPushButton#captureButton:disabled { color: $MUTED; }
 QLabel#kbd { background: $CARD; color: $MUTED; border: 1px solid $BORDER; border-bottom: 2px solid $BORDER; border-radius: 6px; padding: 1px 6px; }
 
@@ -327,7 +332,7 @@ QLabel#chipValue[tone="muted"] { color: $MUTED; }
 QLabel#chipValue[tone="warn"] { color: $WARN; }
 
 /* 日志卡片 */
-QFrame#logCard { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
+QFrame#logCard { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
 QLabel#logHead { color: $MUTED; font-size: 11.5px; font-weight: 600; }
 QLabel#logHeadRight { color: $MUTED; font-size: 11.5px; }
 QTextEdit#logText { background: transparent; border: none; color: $MUTED; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; }
@@ -410,7 +415,7 @@ QPushButton#keyButton:hover { border-color: $ACCENT; background: $HOVER; }
 QPushButton#keyButton:pressed { background: $ACCENT_SOFT; }
 QPushButton#keyButton[selected="true"] { border: 1px solid $ACCENT; background: $ACCENT_SOFT; color: $ACCENT; font-weight: 600; }
 QPushButton#smallPrimary:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
-QPushButton#smallPrimary:disabled { background: $ACCENT_DISABLED; color: #FFFFFF; border-color: $ACCENT_DISABLED; }
+QPushButton#smallPrimary:disabled { background: $HOVER; color: $MUTED; border-color: $BORDER; }
 QPushButton#runStart { background: $ACCENT; color: #FFFFFF; border: 1px solid $ACCENT; border-radius: 9px; padding: 8px 18px; font-size: 13px; font-weight: 600; min-width: 72px; }
 QPushButton#runStart:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
 QPushButton#runStart:pressed { background: $ACCENT_PRESS; border-color: $ACCENT_PRESS; }
@@ -423,7 +428,9 @@ QPushButton#smallButton:focus, QPushButton#smallPrimary:focus, QPushButton#keyPi
 QPushButton#keyButton:focus, QPushButton#runStart:focus, QPushButton#runStop:focus,
 QPushButton#btnPrimary:focus, QPushButton#btnGhost:focus, QPushButton#toolButton:focus,
 QPushButton#btnDanger:focus, QPushButton#moreButton:focus,
-QPushButton#smallDanger:focus { border-color: $ACCENT; }
+QPushButton#smallDanger:focus, QPushButton#btnWarn:focus,
+QPushButton#addButton:focus, QPushButton#ghostButton:focus,
+QPushButton#captureButton:focus { border-color: $ACCENT; }
 QCheckBox:focus { color: $ACCENT; }
 
 QFrame#tableFrame { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
@@ -1699,6 +1706,12 @@ class App(QMainWindow):
         self._list_layout = QVBoxLayout(inner)
         self._list_layout.setContentsMargins(2, 2, 2, 2)
         self._list_layout.setSpacing(6)
+        self._list_empty = QLabel(
+            "还没有子系统\n点下方「添加子系统」", inner)
+        self._list_empty.setObjectName("sidebarEmpty")
+        self._list_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._list_empty.setWordWrap(True)
+        self._list_empty.hide()
         self._list_layout.addStretch(1)
         scroll.setWidget(inner)
         self._list_scroll = scroll
@@ -1753,7 +1766,7 @@ class App(QMainWindow):
         th.addStretch(1)
 
         if not self._admin:
-            self.relaunch_button = self._button("以管理员重启", "btnDanger", None)
+            self.relaunch_button = self._button("以管理员重启", "btnWarn", None)
             self.relaunch_button.setToolTip("重新以管理员身份启动（会弹 UAC）；重启前会先优雅断开画面")
             self.relaunch_button.clicked.connect(self._relaunch_admin)
             th.addWidget(self.relaunch_button)
@@ -1808,8 +1821,9 @@ class App(QMainWindow):
         self.buttons["capture"] = capture
         self._kbd_label = QLabel(self.cfg.hotkey, bar)
         self._kbd_label.setObjectName("kbd")
-        self._kbd_label.setFont(_mono_font(10))
+        self._kbd_label.setFont(_mono_font(11))
         self._kbd_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._kbd_label.setFixedHeight(24)
         self._kbd_label.setToolTip("全局热键：收回 / 交还子系统鼠标（可在设置里修改）")
         bh.addWidget(capture)
         bh.addWidget(self._kbd_label)
@@ -1924,7 +1938,7 @@ class App(QMainWindow):
         self._hint_prefix.setObjectName("stageHintText")
         self._hint_kbd = QLabel(self.cfg.hotkey, hint)
         self._hint_kbd.setObjectName("stageKbd")
-        self._hint_kbd.setFont(_mono_font(10))
+        self._hint_kbd.setFont(_mono_font(11))
         self._hint_kbd.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._hint_suffix = QLabel("接管 / 释放鼠标", hint)
         self._hint_suffix.setObjectName("stageHintText")
@@ -2479,6 +2493,11 @@ class App(QMainWindow):
             self._cards[sub.id] = card
             self._list_layout.addWidget(card)
             card.show()
+        if not rows:
+            self._list_layout.addWidget(self._list_empty)
+            self._list_empty.show()
+        else:
+            self._list_empty.hide()
         self._list_layout.addStretch(1)
         target = prev if prev in self._rows else self._first_row_id()
         self._select_id(target, notify=True, force_notify=True)
@@ -2510,7 +2529,7 @@ class App(QMainWindow):
         sub = self.selected()
         if not sub:
             for key in ("login",):
-                self.buttons[key].setEnabled(True)
+                self.buttons[key].setEnabled(False)
             for key in ("logoff", "start", "stop", "compact", "detail", "capture", "more"):
                 self.buttons[key].setEnabled(False)
             self._refresh_status_ui(None)
@@ -2560,15 +2579,21 @@ class App(QMainWindow):
         if sub is None:
             sub = self.selected()
         if sub is None:
-            self.workspace_title.setText("未选择子系统")
-            self.workspace_sub.setText("在左侧选一个子系统")
-            self.top_pill.set_state("未选择", "idle")
+            if self._rows:
+                self.workspace_title.setText("未选择子系统")
+                self.workspace_sub.setText("在左侧选一个子系统")
+                pill_text = "未选择"
+            else:
+                self.workspace_title.setText("还没有子系统")
+                self.workspace_sub.setText("在左侧添加一个子系统")
+                pill_text = "无子系统"
+            self.top_pill.set_state(pill_text, "idle")
             self._set_stage_tags("会话 —", "分辨率 —", "色深 —")
             self._set_chip("session", "—", "muted")
             self._set_chip("resolution", "—", "muted")
             self._set_chip("fps", "—", "muted")
             self._set_chip("program", "—", "muted")
-            self._reset_preview_visual("在左侧选一个子系统 → 点「登录」", None)
+            self._reset_preview_visual(self._no_selection_text(), None)
             return
 
         row = self._rows.get(sub.id)
@@ -2616,8 +2641,7 @@ class App(QMainWindow):
         else:
             self._set_chip("program", "未配置", "muted")
 
-        empty_text = (f"子系统 {sub.name}（账号 {sub.user}）的桌面将嵌入这里"
-                      if sub.user else f"子系统 {sub.name} 的桌面将嵌入这里")
+        empty_text = self._default_empty_text(sub)
         self._refresh_empty_state(empty_text, sub.id)
         self._empty_state.setVisible(not self._embedded)
 
@@ -2792,7 +2816,7 @@ class App(QMainWindow):
             return
         sub = self.selected()
         if not sub:
-            self._refresh_empty_state("在左侧选一个子系统 → 点「登录」", None)
+            self._refresh_empty_state(self._no_selection_text(), None)
             return
         sid = self._session(sub)
         if sid is None:
@@ -2920,10 +2944,16 @@ class App(QMainWindow):
 
     def _default_empty_text(self, sub) -> str:
         if sub is None:
-            return "在左侧选一个子系统 → 点「登录」"
-        if sub.user:
-            return f"子系统 {sub.name}（账号 {sub.user}）的桌面将嵌入这里"
-        return f"子系统 {sub.name} 的桌面将嵌入这里"
+            return self._no_selection_text()
+        name = f"{sub.name}（账号 {sub.user}）" if sub.user else sub.name
+        if self._session(sub) is None:
+            return f"点右上角「登录」连接 {name} 的桌面"
+        return f"子系统 {name} 的桌面将嵌入这里"
+
+    def _no_selection_text(self) -> str:
+        if not self._rows:
+            return "还没有子系统，先在左侧添加一个"
+        return "在左侧选一个子系统 → 点「登录」"
 
     def _apply_panel(self, sub) -> None:
         """缩略或「详细数据」模式下把信息面板放到舞台右侧；否则收起。"""
