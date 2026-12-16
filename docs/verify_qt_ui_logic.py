@@ -272,6 +272,16 @@ def main() -> int:
     rqp._pump(30)
     check(combo.currentText() == "右键" and not popup.isVisible(),
           "custom combo popup selection updates the value and closes")
+    combo.showPopup()
+    rqp._pump(40)
+    popup.hide()          # 模拟 Qt.Popup 在外部点击时先自己收起
+    combo.showPopup()     # 同一次点击又落到下拉框，不应立刻重新打开
+    check(not popup.isVisible(), "same-click auto-hide does not reopen the popup")
+    rqp._pump(260)
+    combo.showPopup()
+    rqp._pump(40)
+    check(popup.isVisible(), "popup can reopen after the click guard window")
+    combo.hidePopup()
 
     print("ALL CHECKS PASSED", flush=True)
     return 0
