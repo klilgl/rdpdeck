@@ -359,9 +359,11 @@ QComboBox:focus { border-color: $ACCENT; }
 QComboBox:disabled { color: $MUTED; background: $HOVER; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox::down-arrow { image: none; width: 0; height: 0; }
-QComboBox QAbstractItemView { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 0; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; padding: 0; font-size: 12.5px; }
-QComboBox QAbstractItemView::item { padding: 5px 9px; min-height: 22px; }
-QComboBox QAbstractItemView::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
+QFrame#comboPopup { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
+QListWidget#comboPopupList { background: transparent; color: $TEXT; border: none; outline: 0; padding: 4px; font-size: 12.5px; }
+QListWidget#comboPopupList::item { padding: 4px 8px; border-radius: 6px; }
+QListWidget#comboPopupList::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
+QListWidget#comboPopupList::item:hover { background: $HOVER; }
 
 QCheckBox { color: $TEXT; font-size: 12.5px; spacing: 7px; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $BORDER; border-radius: 4px; background: $CARD; }
@@ -970,15 +972,93 @@ class _CheckBox(QCheckBox):
         painter.end()
 
 
+class _ComboPopupList(QListWidget):
+    """自定义下拉弹层里的列表（键盘上下/回车/Esc）。"""
+
+    chosen = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("comboPopupList")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setUniformItemSizes(True)
+        self.itemClicked.connect(lambda item: self.chosen.emit(self.row(item)))
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            row = self.currentRow()
+            if row >= 0:
+                self.chosen.emit(row)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape:
+            self.window().hide()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class _ComboPopup(QWidget):
+    """不经过 QComboBoxPrivateContainer 的自定义圆角弹层。
+
+    Qt 自带弹层由外层容器 + 内层 QListView 各画一次边框；主题 QSS 再给
+    view 加圆角/内边距后，看起来就像两个下拉框叠在一起。这里整块用一只
+    圆角 QFrame 画背景和边框，列表透明，彻底避免双层边框。
+    """
+
+    chosen = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(
+            parent,
+            Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # 半透明顶层窗口自己不画 QSS 背景；把圆角底/边框画在子 frame 上，
+        # 列表透明叠在里面，这样只有一层完整、干净的圆角。
+        self.frame = QFrame(self)
+        self.frame.setObjectName("comboPopup")
+        self.frame.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.frame.setFrameShape(QFrame.Shape.NoFrame)
+        layout = QVBoxLayout(self.frame)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        self.list = _ComboPopupList(self.frame)
+        layout.addWidget(self.list)
+        outer.addWidget(self.frame)
+        self.list.chosen.connect(self._on_chosen)
+
+    def _on_chosen(self, row: int) -> None:
+        self.hide()
+        self.chosen.emit(row)
+
+    def populate(self, texts: list[str], current: int, row_height: int,
+                 visible_rows: int) -> None:
+        self.list.clear()
+        for text in texts:
+            item = QListWidgetItem(text)
+            item.setSizeHint(QSize(0, row_height))
+            self.list.addItem(item)
+        if 0 <= current < self.list.count():
+            self.list.setCurrentRow(current)
+        self.list.setFixedHeight(max(1, visible_rows) * row_height + 8)
+
+
 class _ComboBox(QComboBox):
-    """自定义下拉框：QSS 画外框，这里补一个跟随主题色的 V 形箭头。"""
+    """自定义下拉框：QSS 画外框，这里补一个跟随主题色的 V 形箭头，并使用
+    自己的圆角弹层（不使用 Qt 自带 QComboBox 弹层）。"""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._arrow_color = THEMES[DEFAULT_THEME]["MUTED"]
+        self._popup: _ComboPopup | None = None
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        # 按键列表有 60+ 项，14 项高的弹出菜单会盖住大半个界面；
-        # 统一控制弹出高度，超出的项用滚动选择（对鼠标键/分辨率下拉也无副作用）。
+        # 按键列表有 60+ 项，统一限制可见行数。
         self.setMaxVisibleItems(8)
 
     def set_arrow_color(self, color: str) -> None:
@@ -1002,6 +1082,55 @@ class _ComboBox(QComboBox):
         path.lineTo(x + 8.0, y)
         painter.drawPath(path)
         painter.end()
+
+    def _ensure_popup(self) -> _ComboPopup:
+        if self._popup is None:
+            self._popup = _ComboPopup(self)
+            self._popup.chosen.connect(self._on_popup_chosen)
+        return self._popup
+
+    def _on_popup_chosen(self, row: int) -> None:
+        if 0 <= row < self.count():
+            self.setCurrentIndex(row)
+        self.hidePopup()
+
+    def showPopup(self) -> None:  # noqa: N802
+        if self.count() <= 0:
+            return
+        popup = self._ensure_popup()
+        if popup.isVisible():
+            self.hidePopup()
+            return
+        row_height = max(32, self.fontMetrics().height() + 16)
+        max_rows = max(1, int(self.maxVisibleItems()))
+        visible_rows = min(self.count(), max_rows)
+        texts = [self.itemText(index) for index in range(self.count())]
+        popup.populate(texts, self.currentIndex(), row_height, visible_rows)
+        text_width = max((self.fontMetrics().horizontalAdvance(text)
+                          for text in texts), default=0)
+        extra = 28 + (16 if self.count() > max_rows else 0)
+        width = min(560, max(self.width(), text_width + extra))
+        popup.setFixedWidth(width)
+        popup.adjustSize()
+
+        anchor = self.mapToGlobal(QPoint(0, self.height()))
+        screen = self.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        x, y = anchor.x(), anchor.y() + 2
+        if available is not None:
+            if y + popup.height() > available.bottom() + 1:
+                y = self.mapToGlobal(QPoint(0, 0)).y() - popup.height() - 2
+            if x + popup.width() > available.right() + 1:
+                x = available.right() + 1 - popup.width()
+            x = max(available.left(), x)
+        popup.move(x, y)
+        popup.show()
+        popup.raise_()
+        popup.list.setFocus(Qt.FocusReason.PopupFocusReason)
+
+    def hidePopup(self) -> None:  # noqa: N802
+        if self._popup is not None and self._popup.isVisible():
+            self._popup.hide()
 
 
 # ---------------------------------------------------------------- 日志

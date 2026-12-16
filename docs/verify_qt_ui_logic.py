@@ -260,6 +260,18 @@ def main() -> int:
     editor._new_blank()
     check(editor._load_path(target) is True and bool(editor.steps),
           "editor loads a saved script back")
+    combo = editor.button_box
+    combo.showPopup()
+    rqp._pump(80)
+    popup = combo._popup
+    check(popup is not None and popup.isVisible(),
+          "combo opens a custom popup layer")
+    check(popup.frame.objectName() == "comboPopup",
+          "combo popup paints one rounded frame (not Qt's default popup)")
+    popup.list.chosen.emit(1)
+    rqp._pump(30)
+    check(combo.currentText() == "右键" and not popup.isVisible(),
+          "custom combo popup selection updates the value and closes")
 
     print("ALL CHECKS PASSED", flush=True)
     return 0
