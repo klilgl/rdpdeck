@@ -344,6 +344,7 @@ QAbstractScrollArea::corner { background: transparent; }
 /* ---------- 对话框 / 菜单 / 消息框 ---------- */
 QDialog#dialog { background: $BG; }
 QFrame#groupCard { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
+QFrame#runBar { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
 QLabel#groupTitle { color: $MUTED; font-size: 11px; font-weight: 600; }
 QLabel#dialogHint { color: $MUTED; font-size: 11.5px; }
 QLabel#dialogText { color: $TEXT; font-size: 12.5px; }
@@ -1058,9 +1059,8 @@ class _ComboPopup(QWidget):
     def populate(self, texts: list[str], current: int, row_height: int,
                  visible_rows: int) -> None:
         self.list.clear()
-        for index, text in enumerate(texts):
-            prefix = "✓  " if index == current else "    "
-            item = QListWidgetItem(prefix + text)
+        for text in texts:
+            item = QListWidgetItem(text)
             item.setSizeHint(QSize(0, row_height))
             self.list.addItem(item)
         if 0 <= current < self.list.count():
@@ -1152,7 +1152,7 @@ class _ComboBox(QComboBox):
         popup.populate(texts, self.currentIndex(), row_height, visible_rows)
         text_width = max((self.fontMetrics().horizontalAdvance(text)
                           for text in texts), default=0)
-        extra = 46 + (16 if self.count() > max_rows else 0)
+        extra = 28 + (16 if self.count() > max_rows else 0)
         width = min(560, max(self.width(), text_width + extra))
         margin = popup.SHADOW_MARGIN
         popup.setFixedWidth(width + margin * 2)
@@ -4894,6 +4894,9 @@ class ScriptDialog(_Dialog):
         self._cleaned = False
         self._logged_failure = False
         self._starting = False
+        self._stopping = False
+        self._running = False
+        self._run_state = "idle"
         self._polling = False
         self._gen = 0
         self._poll_timer = QTimer(self)
@@ -4958,6 +4961,30 @@ class ScriptDialog(_Dialog):
         # ---- 右侧：编辑区
         right = QVBoxLayout()
         right.setSpacing(6)
+
+        run_bar = QFrame(self)
+        run_bar.setObjectName("runBar")
+        run_layout = QHBoxLayout(run_bar)
+        run_layout.setContentsMargins(10, 8, 10, 8)
+        run_layout.setSpacing(8)
+        self.state_pill = Pill("未运行", "idle", "sm", run_bar)
+        self.status = QLabel("", run_bar)
+        self.status.setObjectName("scriptStatus")
+        self.status.setWordWrap(True)
+        self.once_box = _CheckBox("只跑一遍", run_bar)
+        self.start_button = QPushButton("开始", run_bar)
+        self.start_button.setObjectName("smallPrimary")
+        self.start_button.clicked.connect(self.start)
+        self.stop_button = QPushButton("停止", run_bar)
+        self.stop_button.setObjectName("smallButton")
+        self.stop_button.clicked.connect(self.stop)
+        run_layout.addWidget(self.state_pill)
+        run_layout.addWidget(self.status, 1)
+        run_layout.addWidget(self.once_box)
+        run_layout.addWidget(self.start_button)
+        run_layout.addWidget(self.stop_button)
+        right.addWidget(run_bar)
+
         options = QHBoxLayout()
         options.setContentsMargins(0, 0, 0, 0)
         options.setSpacing(6)
@@ -5143,29 +5170,18 @@ class ScriptDialog(_Dialog):
         add_v.addLayout(delay_row)
         right.addWidget(add_card)
 
-        # ---- 播放控制
-        row4 = QHBoxLayout()
-        row4.setContentsMargins(0, 0, 0, 0)
-        row4.setSpacing(6)
-        start_button = QPushButton("开始", self)
-        start_button.setObjectName("smallPrimary")
-        start_button.clicked.connect(self.start)
-        stop_button = QPushButton("停止", self)
-        stop_button.setObjectName("smallButton")
-        stop_button.clicked.connect(self.stop)
-        self.once_box = _CheckBox("只跑一遍", self)
-        self.status = QLabel("", self)
-        self.status.setObjectName("scriptStatus")
-        self.status.setWordWrap(True)
+        # ---- 底部
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(0, 0, 0, 0)
+        bottom.setSpacing(8)
+        bottom.addWidget(_hint(
+            self, "快捷键：Ctrl+S 保存 · Ctrl+O 打开 · Ctrl+Z/Y 撤销/重做"))
+        bottom.addStretch(1)
         close_button = QPushButton("关闭", self)
         close_button.setObjectName("smallButton")
         close_button.clicked.connect(self.reject)
-        row4.addWidget(start_button)
-        row4.addWidget(stop_button)
-        row4.addWidget(self.once_box)
-        row4.addWidget(self.status, 1)
-        row4.addWidget(close_button)
-        right.addLayout(row4)
+        bottom.addWidget(close_button)
+        right.addLayout(bottom)
         body.addLayout(right, 1)
         outer.addLayout(body)
 
@@ -5347,6 +5363,32 @@ class ScriptDialog(_Dialog):
         for button in self._step_buttons:
             button.setEnabled(has_selected)
         self.clear_btn.setEnabled(bool(self.steps))
+        self._update_run_controls()
+
+    def _update_run_controls(self) -> None:
+        if not hasattr(self, "start_button"):
+            return
+        active = self._starting or self._running or self._stopping
+        self.start_button.setEnabled(bool(self.steps) and not active)
+        self.stop_button.setEnabled((self._starting or self._running)
+                                    and not self._stopping)
+        self.once_box.setEnabled(not active)
+
+    def _set_run_state(self, state: str) -> None:
+        labels = {
+            "idle": ("未运行", "idle"),
+            "starting": ("启动中…", "warn"),
+            "running": ("运行中", "run"),
+            "stopping": ("停止中…", "warn"),
+            "stopped": ("已停止", "idle"),
+            "finished": ("已结束", "accent"),
+            "start_failed": ("启动失败", "danger"),
+            "stop_failed": ("停止失败", "danger"),
+        }
+        text, kind = labels.get(state, labels["idle"])
+        self._run_state = state
+        self.state_pill.set_state(text, kind)
+        self._update_run_controls()
 
     # -- 属性检查器 ---------------------------------------------------
 
@@ -5797,7 +5839,7 @@ class ScriptDialog(_Dialog):
             _repolish_tree(self.status)
 
     def start(self) -> None:
-        if not self._alive or self._starting:
+        if not self._alive or self._starting or self._stopping:
             return
         if not self.steps:
             show_info(self, "提示", "先添加步骤")
@@ -5817,6 +5859,7 @@ class ScriptDialog(_Dialog):
         self._gen += 1
         gen = self._gen
         self._set_status("正在启动…", "")
+        self._set_run_state("starting")
 
         def work():
             return launcher.agent_request(self.sid, payload, timeout=10)
@@ -5831,9 +5874,11 @@ class ScriptDialog(_Dialog):
                     self.master._run_bg(
                         lambda: launcher.agent_request(
                             self.sid, {"cmd": "stop_play"}, timeout=3))
+                self._update_run_controls()
                 return
             if not reply:
                 self._set_status("启动失败", "warn")
+                self._set_run_state("start_failed")
                 show_error(
                     self, "启动失败",
                     "会话内代理没有响应。\n\n"
@@ -5842,12 +5887,15 @@ class ScriptDialog(_Dialog):
                 return
             if not reply.get("ok"):
                 self._set_status("启动失败", "warn")
+                self._set_run_state("start_failed")
                 show_error(self, "启动失败", str(reply))
                 return
             mouse = "Interception" if reply.get("mouse") else "SendInput"
             keyboard = "Interception" if reply.get("keyboard") else "SendInput"
             mode = "一次性" if once else "循环"
             self._logged_failure = False
+            self._running = True
+            self._set_run_state("running")
             self._set_status(f"运行中（{mode} · 鼠标 {mouse} / 键盘 {keyboard}）", "ok")
             self.master.log.ok(
                 f"脚本开始（{mode}）：{len(self.steps)} 步，鼠标 {mouse}，键盘 {keyboard}")
@@ -5862,21 +5910,34 @@ class ScriptDialog(_Dialog):
         self.master._run_bg(work, done)
 
     def stop(self) -> None:
+        if self._stopping:
+            return
         self._poll_timer.stop()
         self._gen += 1
+        self._stopping = True
         self._set_status("正在停止…", "")
+        self._set_run_state("stopping")
 
         def work():
             return launcher.agent_request(self.sid, {"cmd": "stop_play"}, timeout=5)
 
         def done(reply):
+            self._stopping = False
             if not self._alive:
                 return
             if reply and reply.get("ok"):
+                self._running = False
+                self._set_run_state("stopped")
                 self._set_status("已停止", "")
                 self.master.log.info("脚本已停止")
             else:
                 self._set_status("停止请求失败", "warn")
+                if self._running:
+                    self._set_run_state("running")
+                elif self._starting:
+                    self._set_run_state("starting")
+                else:
+                    self._set_run_state("stop_failed")
 
         self.master._run_bg(work, done)
 
@@ -5894,6 +5955,8 @@ class ScriptDialog(_Dialog):
     def _show_status(self, reply) -> None:
         self._polling = False
         if not self._alive:
+            return
+        if self._stopping:
             return
         try:
             if not self.isVisible():
@@ -5922,9 +5985,15 @@ class ScriptDialog(_Dialog):
                 self.master.log.warn(f"脚本点击失败：{error or '未知原因'}")
             if not reply.get("running"):
                 # 一次性脚本已跑完：停下来显示最终计数
+                self._running = False
                 self._poll_timer.stop()
+                self._set_run_state(
+                    "finished" if self.once_box.isChecked() else "stopped")
                 self._set_status(text.replace("运行中", "已结束"), tone)
                 return
+            if not self._running:
+                self._running = True
+                self._set_run_state("running")
             self._set_status(text, tone)
 
     # -- 文件 ---------------------------------------------------------

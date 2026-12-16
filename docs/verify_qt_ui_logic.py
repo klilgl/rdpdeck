@@ -260,6 +260,9 @@ def main() -> int:
     editor._new_blank()
     check(editor._load_path(target) is True and bool(editor.steps),
           "editor loads a saved script back")
+    check(editor.start_button.isEnabled() and not editor.stop_button.isEnabled()
+          and editor.state_pill.text.text() == "未运行",
+          "run bar reflects idle state with start enabled and stop disabled")
     combo = editor.button_box
     combo.showPopup()
     rqp._pump(80)
