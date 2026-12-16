@@ -152,11 +152,11 @@ RESOLUTION_PRESETS: list[tuple[str, int, int]] = [
 THEMES: dict[str, dict[str, str]] = {
     "a": {  # 墨蓝冷调
         "BG": "#F1F3F8", "CARD": "#FFFFFF", "BORDER": "#E3E6EF",
-        "TEXT": "#161A24", "MUTED": "#6B7280",
+        "TEXT": "#161A24", "MUTED": "#5F6675",
         "ACCENT": "#3346A8", "ACCENT_SOFT": "#EDEFFA",
         "ACCENT_BORDER": "#D6DBF5", "HOVER": "#F5F6FB",
         "OK": "#2E7D5B", "OK_SOFT": "#E7F3ED",
-        "WARN": "#A96A12", "WARN_SOFT": "#F8F0E3",
+        "WARN": "#9A5E0A", "WARN_SOFT": "#F8F0E3",
         "DANGER": "#B83A3C", "DANGER_SOFT": "#F8E9E9",
         "STAGE": "#0B1020", "STAGE_BORDER": "#1A2238", "STAGE_GRID": "#141C32",
         "STAGE_TAG_BG": "#151E35", "STAGE_TAG_BORDER": "#263250",
@@ -217,15 +217,15 @@ QSS_TEMPLATE = Template(
 QMainWindow { background: $BG; }
 QWidget#root { background: $BG; }
 QWidget { color: $TEXT; }
-QToolTip { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 6px; padding: 4px 8px; font-size: 11px; }
+QToolTip { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; }
 
 /* ---------- 侧栏 ---------- */
 QFrame#sidebar { background: $CARD; border-right: 1px solid $BORDER; }
 QLabel#logo { background: $LOGO; border-radius: 10px; }
 QLabel#brandName { font-size: 16px; font-weight: 600; color: $TEXT; }
-QLabel#brandSub { font-size: 11px; color: $MUTED; }
-QLabel#sectionTitle { color: $MUTED; font-size: 11px; font-weight: 600; }
-QLabel#countBadge { background: $HOVER; color: $MUTED; border-radius: 999px; padding: 1px 7px; font-size: 10px; }
+QLabel#brandSub { font-size: 11.5px; color: $MUTED; }
+QLabel#sectionTitle { color: $MUTED; font-size: 11.5px; font-weight: 600; }
+QLabel#countBadge { background: $HOVER; color: $MUTED; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
 QScrollArea#subScroll { background: transparent; border: none; }
 QWidget#subScrollInner { background: transparent; }
 
@@ -247,19 +247,20 @@ QFrame#pill[kind="danger"] { background: $DANGER_SOFT; }
 QFrame#pill[kind="danger"] QLabel#pillDot { background: $DANGER; }
 QFrame#pill[kind="danger"] QLabel#pillText { color: $DANGER; }
 QLabel#pillDot { border-radius: 3px; }
-QLabel#pillText { font-size: 10px; font-weight: 600; }
-QFrame#pill[pillSize="lg"] QLabel#pillText { font-size: 11px; }
+QLabel#pillText { font-size: 11px; font-weight: 600; }
+QFrame#pill[pillSize="lg"] QLabel#pillText { font-size: 12px; }
 
 /* 子系统卡片 */
 QFrame#subCard { background: transparent; border: 1px solid transparent; border-radius: 11px; }
 QFrame#subCard:hover { background: $HOVER; }
+QFrame#subCard:focus { background: $HOVER; border-color: $ACCENT; }
 QFrame#subCard:hover QLabel#subAvatar { background: $BORDER; }
 QFrame#subCard[selected="true"] { background: $ACCENT_SOFT; border: 1px solid $ACCENT_BORDER; }
 QFrame#subCard[selected="true"] QLabel#subAvatar { background: $CARD; color: $ACCENT; }
 QFrame#accentBar { background: $ACCENT; border-radius: 3px; border: none; }
 QLabel#subAvatar { background: $HOVER; color: $MUTED; border-radius: 9px; font-size: 12px; font-weight: 600; }
 QLabel#subName { font-size: 13px; font-weight: 600; color: $TEXT; }
-QLabel#subSub { font-size: 11px; color: $MUTED; }
+QLabel#subSub { font-size: 11.5px; color: $MUTED; }
 
 QPushButton#addButton { background: $CARD; color: $ACCENT; border: 1px dashed $ACCENT_BORDER; border-radius: 10px; padding: 9px; font-size: 12.5px; font-weight: 600; }
 QPushButton#addButton:hover { background: $ACCENT_SOFT; border: 1px dashed $ACCENT; }
@@ -293,9 +294,9 @@ QPushButton#captureButton:disabled { color: $MUTED; }
 QLabel#kbd { background: $CARD; color: $MUTED; border: 1px solid $BORDER; border-bottom: 2px solid $BORDER; border-radius: 6px; padding: 1px 6px; }
 
 /* 舞台（嵌入的远程桌面区域） */
-QLabel#stageTag { background: $STAGE_TAG_BG; color: $STAGE_TAG_TEXT; border: 1px solid $STAGE_TAG_BORDER; border-radius: 7px; padding: 3px 8px; font-size: 10.5px; }
+QLabel#stageTag { background: $STAGE_TAG_BG; color: $STAGE_TAG_TEXT; border: 1px solid $STAGE_TAG_BORDER; border-radius: 7px; padding: 3px 8px; font-size: 11.5px; }
 QFrame#stageHint { background: $STAGE_TAG_BG; border: 1px solid $STAGE_TAG_BORDER; border-radius: 7px; }
-QLabel#stageHintText { color: $STAGE_TAG_TEXT; font-size: 10.5px; background: transparent; border: none; }
+QLabel#stageHintText { color: $STAGE_TAG_TEXT; font-size: 11.5px; background: transparent; border: none; }
 QLabel#stageKbd { background: $STAGE_TAG_BG; color: $STAGE_TAG_TEXT; border: 1px solid $STAGE_TAG_BORDER; border-bottom: 2px solid $STAGE_TAG_BORDER; border-radius: 6px; padding: 1px 6px; }
 QWidget#stageEmpty { background: transparent; }
 QLabel#stageTitle { color: $STAGE_TITLE; font-size: 14px; font-weight: 600; background: transparent; }
@@ -304,7 +305,7 @@ QLabel#previewImage { background: transparent; }
 
 /* 信息条 */
 QFrame#chip { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
-QLabel#chipLabel { color: $MUTED; font-size: 10.5px; }
+QLabel#chipLabel { color: $MUTED; font-size: 11.5px; }
 QLabel#chipValue { color: $TEXT; font-size: 12.5px; font-weight: 600; }
 QLabel#chipValue[tone="ok"] { color: $OK; }
 QLabel#chipValue[tone="muted"] { color: $MUTED; }
@@ -312,21 +313,21 @@ QLabel#chipValue[tone="warn"] { color: $WARN; }
 
 /* 日志卡片 */
 QFrame#logCard { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
-QLabel#logHead { color: $MUTED; font-size: 11px; font-weight: 600; }
-QLabel#logHeadRight { color: $MUTED; font-size: 10.5px; }
+QLabel#logHead { color: $MUTED; font-size: 11.5px; font-weight: 600; }
+QLabel#logHeadRight { color: $MUTED; font-size: 11.5px; }
 QTextEdit#logText { background: transparent; border: none; color: $MUTED; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; }
 
 /* 底部状态行 */
-QLabel#statusLabel { color: $MUTED; font-size: 10.5px; }
-QLabel#envLabel { color: $MUTED; font-size: 10.5px; }
+QLabel#statusLabel { color: $MUTED; font-size: 11.5px; }
+QLabel#envLabel { color: $MUTED; font-size: 11.5px; }
 
 /* 缩略模式信息面板（叠在舞台右侧） */
 QFrame#infoPanel { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
 QLabel#infoTitle { color: $TEXT; font-size: 12px; font-weight: 600; }
-QLabel#infoKey { color: $MUTED; font-size: 11px; }
+QLabel#infoKey { color: $MUTED; font-size: 11.5px; }
 QLabel#infoVal { color: $TEXT; font-size: 11.5px; }
 QFrame#infoSep { background: $BORDER; border: none; max-height: 1px; min-height: 1px; }
-QLabel#infoNote { color: $MUTED; font-size: 10.5px; }
+QLabel#infoNote { color: $MUTED; font-size: 11.5px; }
 
 /* ---------- 滚动条 ---------- */
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
@@ -345,7 +346,7 @@ QAbstractScrollArea::corner { background: transparent; }
 QDialog#dialog { background: $BG; }
 QFrame#groupCard { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
 QFrame#runBar { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
-QLabel#groupTitle { color: $MUTED; font-size: 11px; font-weight: 600; }
+QLabel#groupTitle { color: $MUTED; font-size: 11.5px; font-weight: 600; }
 QLabel#dialogHint { color: $MUTED; font-size: 11.5px; }
 QLabel#dialogText { color: $TEXT; font-size: 12.5px; }
 QScrollArea#dialogScroll { background: transparent; border: none; }
@@ -354,6 +355,8 @@ QWidget#dialogScrollInner { background: transparent; }
 QLineEdit { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 6px 9px; font-size: 12.5px; selection-background-color: $ACCENT; selection-color: #FFFFFF; }
 QLineEdit:focus { border: 1px solid $ACCENT; }
 QLineEdit:disabled { color: $MUTED; background: $HOVER; }
+QLineEdit[invalid="true"] { border: 1px solid $DANGER; }
+QLineEdit[invalid="true"]:focus { border: 1px solid $DANGER; }
 
 QComboBox { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 26px 5px 9px; font-size: 12.5px; min-height: 22px; }
 QComboBox:hover { border-color: $ACCENT_BORDER; }
@@ -366,7 +369,7 @@ QFrame#comboPopup { background: $CARD; border: 1px solid $BORDER; border-radius:
 QListWidget#comboPopupList { background: transparent; color: $TEXT; border: none; outline: 0; padding: 4px; font-size: 12.5px; }
 QListWidget#comboPopupList::item { padding: 6px 10px; border-radius: 7px; }
 QListWidget#comboPopupList::item:hover { background: $HOVER; }
-QListWidget#comboPopupList::item:selected { background: $ACCENT_SOFT; color: $ACCENT; font-weight: 600; }
+QListWidget#comboPopupList::item:selected { background: $ACCENT_SOFT; color: $TEXT; font-weight: 600; }
 
 QCheckBox { color: $TEXT; font-size: 12.5px; spacing: 7px; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $BORDER; border-radius: 4px; background: $CARD; }
@@ -380,6 +383,9 @@ QPushButton#btnGhost:disabled { color: $MUTED; }
 QPushButton#smallButton { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 500; }
 QPushButton#smallButton:hover { background: $HOVER; }
 QPushButton#smallButton:disabled { color: $MUTED; }
+QPushButton#smallDanger { background: $CARD; color: $DANGER; border: 1px solid $DANGER_SOFT; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 500; }
+QPushButton#smallDanger:hover { background: $DANGER_SOFT; border-color: $DANGER; }
+QPushButton#smallDanger:disabled { color: $MUTED; border-color: $BORDER; }
 QPushButton#smallPrimary { background: $ACCENT; color: #FFFFFF; border: 1px solid $ACCENT; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; }
 QPushButton#keyPicker { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 16px 5px 9px; font-size: 12.5px; min-height: 22px; text-align: left; }
 QPushButton#keyPicker:hover { border-color: $ACCENT_BORDER; }
@@ -390,20 +396,37 @@ QPushButton#keyButton:pressed { background: $ACCENT_SOFT; }
 QPushButton#keyButton[selected="true"] { border: 1px solid $ACCENT; background: $ACCENT_SOFT; color: $ACCENT; font-weight: 600; }
 QPushButton#smallPrimary:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
 QPushButton#smallPrimary:disabled { background: $ACCENT_DISABLED; color: #FFFFFF; border-color: $ACCENT_DISABLED; }
+QPushButton#runStart { background: $ACCENT; color: #FFFFFF; border: 1px solid $ACCENT; border-radius: 9px; padding: 8px 18px; font-size: 13px; font-weight: 600; min-width: 72px; }
+QPushButton#runStart:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
+QPushButton#runStart:pressed { background: $ACCENT_PRESS; border-color: $ACCENT_PRESS; }
+QPushButton#runStart:disabled { background: $HOVER; color: $MUTED; border-color: $BORDER; }
+QPushButton#runStop { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 9px; padding: 8px 16px; font-size: 13px; font-weight: 600; min-width: 62px; }
+QPushButton#runStop:hover { background: $DANGER_SOFT; color: $DANGER; border-color: $DANGER; }
+QPushButton#runStop[running="true"] { background: $DANGER_SOFT; color: $DANGER; border-color: $DANGER; }
+QPushButton#runStop:disabled { background: $HOVER; color: $MUTED; border-color: $BORDER; }
+QPushButton#smallButton:focus, QPushButton#smallPrimary:focus, QPushButton#keyPicker:focus,
+QPushButton#keyButton:focus, QPushButton#runStart:focus, QPushButton#runStop:focus,
+QPushButton#btnPrimary:focus, QPushButton#btnGhost:focus, QPushButton#toolButton:focus,
+QPushButton#btnDanger:focus, QPushButton#moreButton:focus,
+QPushButton#smallDanger:focus { border-color: $ACCENT; }
+QCheckBox:focus { color: $ACCENT; }
 
 QTableWidget { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; gridline-color: $BORDER; font-size: 12px; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; }
+QTableWidget:focus { border-color: $ACCENT; }
 QTableWidget::item { padding: 4px 6px; }
 QTableWidget::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
-QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-bottom: 1px solid $BORDER; padding: 5px 8px; font-size: 11px; font-weight: 600; }
+QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-bottom: 1px solid $BORDER; padding: 5px 8px; font-size: 11.5px; font-weight: 600; }
 QTableCornerButton::section { background: $HOVER; border: none; }
 
 QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
 QLabel#scriptStatus[tone="warn"] { color: $WARN; }
+QLabel#propError { color: $DANGER; font-size: 11px; }
 QLabel#scriptSummary { color: $MUTED; font-size: 11.5px; }
-QLabel#scriptPath { color: $MUTED; font-size: 11px; }
+QLabel#scriptPath { color: $MUTED; font-size: 11.5px; }
 QListWidget#scriptLibrary { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; outline: 0; padding: 4px; font-size: 12px; }
+QListWidget#scriptLibrary:focus { border-color: $ACCENT; }
 QListWidget#scriptLibrary::item { padding: 5px 7px; border-radius: 6px; }
 QListWidget#scriptLibrary::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
 QListWidget#scriptLibrary::item:hover { background: $HOVER; }
@@ -586,6 +609,20 @@ def _center_dialog(parent: QWidget, dialog: QDialog) -> None:
         pass
 
 
+def _fit_window_size(widget: QWidget, width: int, height: int, *,
+                     min_width: int, min_height: int, margin: int = 48) -> None:
+    """按当前屏幕可用区域限制窗口初始尺寸，兼容高 DPI / 小屏。"""
+    screen = widget.screen() or QApplication.primaryScreen()
+    if screen is None:
+        widget.resize(width, height)
+        return
+    available = screen.availableGeometry()
+    w = min(width, max(min_width, available.width() - margin))
+    h = min(height, max(min_height, available.height() - margin))
+    widget.setMinimumSize(min(min_width, w), min(min_height, h))
+    widget.resize(w, h)
+
+
 # ---------------------------------------------------------------- 消息框封装
 
 def _ask(parent: QWidget | None, icon: QMessageBox.Icon, title: str, text: str,
@@ -688,6 +725,7 @@ class SubsystemCard(QFrame):
         self.setFixedHeight(58)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         self._bar = QFrame(self)
         self._bar.setObjectName("accentBar")
@@ -730,6 +768,8 @@ class SubsystemCard(QFrame):
                       self.pill.dot, self.pill.text):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setToolTip(f"{sub.name} · 账号 {sub.user or '—'} · {state_text}")
+        self.setAccessibleName(
+            f"{sub.name}，账号 {sub.user or '未设置'}，{state_text}")
 
     def set_selected(self, selected: bool) -> None:
         if bool(self.property("selected")) == bool(selected):
@@ -755,6 +795,8 @@ class SubsystemCard(QFrame):
             state_text, state_kind = "已登录", "accent"
         self.pill.set_state(state_text, state_kind)
         self.setToolTip(f"{sub.name} · 账号 {sub.user or '—'} · {state_text}")
+        self.setAccessibleName(
+            f"{sub.name}，账号 {sub.user or '未设置'}，{state_text}")
         self.updateGeometry()
 
     def resizeEvent(self, event) -> None:  # noqa: N802（Qt 命名）
@@ -779,6 +821,14 @@ class SubsystemCard(QFrame):
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter,
+                           Qt.Key.Key_Space):
+            self.clicked.emit(self.sub_id)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class Chip(QFrame):
@@ -1233,6 +1283,7 @@ for _n in range(1, 13):
 KEYS.update({
     "Space": 0x20, "Enter": 0x0D, "Esc": 0x1B, "Tab": 0x09,
     "Shift": 0x10, "Ctrl": 0x11, "Alt": 0x12, "Backspace": 0x08,
+    "CapsLock": 0x14, "PrintScreen": 0x2C,
     "↑": 0x26, "↓": 0x28, "←": 0x25, "→": 0x27,
     "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22,
     "Insert": 0x2D, "Delete": 0x2E,
@@ -1371,8 +1422,12 @@ class App(QMainWindow):
         self._relaunching = False
         self._admin = _is_admin()
         self.setWindowTitle(APP_TITLE)
-        self.resize(1280, 800)
-        self.setMinimumSize(1060, 660)
+        if self._preview:
+            self.resize(1280, 800)
+            self.setMinimumSize(1060, 660)
+        else:
+            _fit_window_size(self, 1280, 800, min_width=1000, min_height=620,
+                             margin=32)
 
         self.cfg = core.Config.load()
         theme = self.cfg.ui_theme if self.cfg.ui_theme in THEMES else DEFAULT_THEME
@@ -1660,6 +1715,7 @@ class App(QMainWindow):
         more = self._button("", "moreButton", "more", "MUTED", 16)
         more.setFixedSize(36, 36)
         more.setToolTip("更多操作：脚本 / 模拟点击 / 截图 / 改密码 / 删除")
+        more.setAccessibleName("更多操作")
         more.clicked.connect(self._show_more_menu)
         for key, button in (("start", start), ("stop", stop),
                             ("compact", compact), ("detail", detail), ("more", more)):
@@ -2306,11 +2362,6 @@ class App(QMainWindow):
             action.triggered.connect(handler)
             return action
 
-        add("显示完整画面" if (sub is not None and getattr(sub, "compact", False))
-            else "显示缩略视图", self.toggle_compact, sub is not None)
-        add("隐藏详细数据" if getattr(self, "_detail_on", False) else "显示详细数据",
-            self.toggle_detail, sub is not None)
-        menu.addSeparator()
         add("脚本…", self.on_script_tool, sub is not None)
         add("模拟点击…", self.on_click_tool, sub is not None)
         add("截图", self.on_capture, sub is not None)
@@ -2402,8 +2453,8 @@ class App(QMainWindow):
         self.buttons["login"].setEnabled(not connected)
         self.buttons["logoff"].setEnabled(connected)
         self.buttons["capture"].setEnabled(backend_live)
-        self.buttons["start"].setEnabled(True)
-        self.buttons["stop"].setEnabled(True)
+        self.buttons["start"].setEnabled(connected)
+        self.buttons["stop"].setEnabled(running)
         self.buttons["compact"].setEnabled(True)
         self.buttons["detail"].setEnabled(True)
         self.buttons["more"].setEnabled(True)
@@ -4529,7 +4580,7 @@ class SettingsDialog(_Dialog):
         buttons.addWidget(save)
         outer.addLayout(buttons)
         self._sync_depth()
-        self.resize(620, 740)
+        _fit_window_size(self, 620, 740, min_width=520, min_height=480)
         _center_dialog(master, self)
 
     def _on_theme_changed(self, _index: int) -> None:
@@ -4707,18 +4758,21 @@ class KeyPickerDialog(_Dialog):
         rows = [
             [("Esc", 46)] + [(f"F{i}", 40) for i in range(1, 13)],
             [(str(i), 38) for i in range(1, 10)] + [("0", 38), ("Backspace", 74)],
-            [("Tab", 46)] + [(ch, 38) for ch in "QWERTYUIOP"],
+            [("Tab", 46)] + [(ch, 38) for ch in "QWERTYUIOP"] + [("CapsLock", 82)],
             [("Shift", 72)] + [(ch, 38) for ch in "ASDFGHJKL"] + [("Enter", 72)],
             [("Shift", 72)] + [(ch, 38) for ch in "ZXCVBNM"] + [("Shift", 72)],
             [("Ctrl", 52), ("Alt", 52), ("Space", 180), ("Insert", 56),
              ("Delete", 56), ("Home", 56), ("End", 56)],
             [("PageUp", 62), ("PageDown", 74), ("↑", 48), ("↓", 48),
-             ("←", 48), ("→", 48)],
+             ("←", 48), ("→", 48), ("PrintScreen", 84)],
         ]
+        self._rows_buttons: list[list[QPushButton]] = []
+        self._button_vk: dict[QPushButton, int] = {}
         for row in rows:
             line = QHBoxLayout()
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(5)
+            row_buttons: list[QPushButton] = []
             for label, width in row:
                 vk = KEYS[label]
                 button = QPushButton(label, keyboard)
@@ -4730,9 +4784,14 @@ class KeyPickerDialog(_Dialog):
                 button.setToolTip(f"{label} · VK {vk}")
                 button.clicked.connect(
                     lambda checked=False, value=vk: self._choose(value))
+                button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                button.installEventFilter(self)
+                self._button_vk[button] = vk
+                row_buttons.append(button)
                 line.addWidget(button)
             line.addStretch(1)
             kb.addLayout(line)
+            self._rows_buttons.append(row_buttons)
         outer.addWidget(keyboard)
 
         footer = QHBoxLayout()
@@ -4745,8 +4804,67 @@ class KeyPickerDialog(_Dialog):
         footer.addWidget(cancel)
         outer.addLayout(footer)
         self.setMinimumWidth(620)
+        current_button = next(
+            (button for button, vk in self._button_vk.items()
+             if vk == self._current_vk), None)
+        if current_button is None and self._rows_buttons:
+            current_button = self._rows_buttons[0][0]
+        if current_button is not None:
+            current_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            current_button.setFocus(Qt.FocusReason.TabFocusReason)
         self.adjustSize()
         _center_dialog(parent, self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if (event.type() == QEvent.Type.KeyPress
+                and isinstance(obj, QPushButton) and obj in self._button_vk):
+            key = event.key()
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_Right,
+                       Qt.Key.Key_Up, Qt.Key.Key_Down):
+                self._move_key_focus(key)
+                event.accept()
+                return True
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                self._choose(self._button_vk[obj])
+                event.accept()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _move_key_focus(self, key) -> None:
+        current = QApplication.focusWidget()
+        if not isinstance(current, QPushButton) or current not in self._button_vk:
+            return
+        row_index = col_index = -1
+        for row_no, buttons in enumerate(self._rows_buttons):
+            if current in buttons:
+                row_index = row_no
+                col_index = buttons.index(current)
+                break
+        if row_index < 0:
+            return
+        buttons = self._rows_buttons[row_index]
+        target = current
+        if key == Qt.Key.Key_Left:
+            target = buttons[max(0, col_index - 1)]
+        elif key == Qt.Key.Key_Right:
+            target = buttons[min(len(buttons) - 1, col_index + 1)]
+        else:
+            next_row = row_index + (-1 if key == Qt.Key.Key_Up else 1)
+            if 0 <= next_row < len(self._rows_buttons):
+                target_buttons = self._rows_buttons[next_row]
+                if target_buttons:
+                    current_x = current.mapTo(
+                        self, current.rect().center()).x()
+                    target = min(
+                        target_buttons,
+                        key=lambda button: abs(
+                            button.mapTo(self, button.rect().center()).x()
+                            - current_x))
+        if target is current:
+            return
+        current.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        target.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        target.setFocus(Qt.FocusReason.TabFocusReason)
 
     def _choose(self, vk: int) -> None:
         self.result_vk = int(vk)
@@ -4879,7 +4997,7 @@ class ScriptDialog(_Dialog):
     """脚本编辑器：脚本库 + 步骤表 + 属性检查器 + 播放控制。"""
 
     def __init__(self, master: "App", sub: core.Subsystem, sid: int) -> None:
-        super().__init__(master, f"点击脚本 · {sub.name}")
+        super().__init__(master, f"脚本 · {sub.name}")
         self.master = master
         self.sub = sub
         self.sid = sid
@@ -4896,6 +5014,8 @@ class ScriptDialog(_Dialog):
         self._starting = False
         self._stopping = False
         self._running = False
+        self._stop_failed = False
+        self._poll_failures = 0
         self._run_state = "idle"
         self._polling = False
         self._gen = 0
@@ -4926,6 +5046,7 @@ class ScriptDialog(_Dialog):
         self.script_list.setMinimumWidth(190)
         self.script_list.setMaximumWidth(250)
         self.script_list.itemClicked.connect(self._on_library_clicked)
+        self.script_list.itemActivated.connect(self._on_library_clicked)
         left.addWidget(self.script_list, 1)
         lib_buttons = QGridLayout()
         lib_buttons.setContentsMargins(0, 0, 0, 0)
@@ -4939,6 +5060,7 @@ class ScriptDialog(_Dialog):
         for button in (self.new_btn, self.open_btn, self.save_btn,
                        self.save_as_btn, self.delete_btn):
             button.setObjectName("smallButton")
+        self.delete_btn.setObjectName("smallDanger")
         self.new_btn.clicked.connect(self.new_script)
         self.open_btn.clicked.connect(self.load)
         self.save_btn.clicked.connect(self.save)
@@ -4965,18 +5087,18 @@ class ScriptDialog(_Dialog):
         run_bar = QFrame(self)
         run_bar.setObjectName("runBar")
         run_layout = QHBoxLayout(run_bar)
-        run_layout.setContentsMargins(10, 8, 10, 8)
-        run_layout.setSpacing(8)
-        self.state_pill = Pill("未运行", "idle", "sm", run_bar)
+        run_layout.setContentsMargins(12, 10, 12, 10)
+        run_layout.setSpacing(10)
+        self.state_pill = Pill("未运行", "idle", "lg", run_bar)
         self.status = QLabel("", run_bar)
         self.status.setObjectName("scriptStatus")
         self.status.setWordWrap(True)
         self.once_box = _CheckBox("只跑一遍", run_bar)
         self.start_button = QPushButton("开始", run_bar)
-        self.start_button.setObjectName("smallPrimary")
+        self.start_button.setObjectName("runStart")
         self.start_button.clicked.connect(self.start)
         self.stop_button = QPushButton("停止", run_bar)
-        self.stop_button.setObjectName("smallButton")
+        self.stop_button.setObjectName("runStop")
         self.stop_button.clicked.connect(self.stop)
         run_layout.addWidget(self.state_pill)
         run_layout.addWidget(self.status, 1)
@@ -5002,6 +5124,12 @@ class ScriptDialog(_Dialog):
         options.addWidget(self.summary, 1)
         right.addLayout(options)
 
+        editor_body = QHBoxLayout()
+        editor_body.setContentsMargins(0, 0, 0, 0)
+        editor_body.setSpacing(10)
+        editor_left = QVBoxLayout()
+        editor_left.setSpacing(6)
+
         self.table = _ScriptStepTable(self)
         self.table.delete_requested.connect(self.delete)
         self.table.duplicate_requested.connect(self.duplicate)
@@ -5013,7 +5141,7 @@ class ScriptDialog(_Dialog):
         self.table.setToolTip(
             "拖拽行可调整顺序；Alt+↑/↓ 移动；Ctrl+D 复制；Delete 删除；"
             "Ctrl+Z/Y 撤销/重做")
-        right.addWidget(self.table, 1)
+        editor_left.addWidget(self.table, 1)
 
         tools = QHBoxLayout()
         tools.setContentsMargins(0, 0, 0, 0)
@@ -5034,7 +5162,9 @@ class ScriptDialog(_Dialog):
         self.clear_btn.clicked.connect(self.clear)
         for button in (self.move_up_btn, self.move_down_btn, self.duplicate_btn,
                        self.delete_step_btn, self.clear_btn):
-            button.setObjectName("smallButton")
+            button.setObjectName(
+                "smallDanger" if button in (self.delete_step_btn, self.clear_btn)
+                else "smallButton")
             tools.addWidget(button)
         tools.addStretch(1)
         self.undo_btn = QPushButton("撤销", self)
@@ -5048,12 +5178,14 @@ class ScriptDialog(_Dialog):
             tools.addWidget(button)
         self._step_buttons = [self.move_up_btn, self.move_down_btn,
                               self.duplicate_btn, self.delete_step_btn]
-        right.addLayout(tools)
+        editor_left.addLayout(tools)
 
         props_card, props_v = _group(self, "步骤属性")
+        props_card.setMinimumWidth(268)
+        props_card.setMaximumWidth(320)
         self.props_stack = QStackedWidget(props_card)
         self.props_stack.setObjectName("stepProps")
-        self.props_stack.setMinimumHeight(64)
+        self.props_stack.setMinimumHeight(82)
         empty_page = QWidget(self.props_stack)
         empty_layout = QVBoxLayout(empty_page)
         empty_layout.setContentsMargins(0, 0, 0, 0)
@@ -5062,56 +5194,70 @@ class ScriptDialog(_Dialog):
         self.props_stack.addWidget(empty_page)
 
         click_page = QWidget(self.props_stack)
-        click_layout = QHBoxLayout(click_page)
+        click_layout = QGridLayout(click_page)
         click_layout.setContentsMargins(0, 0, 0, 0)
-        click_layout.setSpacing(6)
+        click_layout.setHorizontalSpacing(6)
+        click_layout.setVerticalSpacing(6)
         self.prop_x = QLineEdit(click_page)
-        self.prop_x.setFixedWidth(60)
+        self.prop_x.setFixedWidth(56)
         self.prop_y = QLineEdit(click_page)
-        self.prop_y.setFixedWidth(60)
+        self.prop_y.setFixedWidth(56)
         self.prop_button = _ComboBox(click_page)
         self.prop_button.addItems(["左键", "右键", "中键"])
-        self.prop_button.setFixedWidth(88)
+        self.prop_button.setFixedWidth(78)
         self.prop_click_wait = QLineEdit(click_page)
-        self.prop_click_wait.setFixedWidth(64)
-        for widget in (_dialog_text(click_page, "X"), self.prop_x,
-                       _dialog_text(click_page, "Y"), self.prop_y,
-                       _dialog_text(click_page, "按键"), self.prop_button,
-                       _dialog_text(click_page, "等待(ms)"), self.prop_click_wait):
-            click_layout.addWidget(widget)
-        click_layout.addStretch(1)
+        self.prop_click_wait.setFixedWidth(56)
+        click_layout.addWidget(_dialog_text(click_page, "X"), 0, 0)
+        click_layout.addWidget(self.prop_x, 0, 1)
+        click_layout.addWidget(_dialog_text(click_page, "Y"), 0, 2)
+        click_layout.addWidget(self.prop_y, 0, 3)
+        click_layout.addWidget(_dialog_text(click_page, "按键"), 1, 0)
+        click_layout.addWidget(self.prop_button, 1, 1)
+        click_layout.addWidget(_dialog_text(click_page, "等待(ms)"), 1, 2)
+        click_layout.addWidget(self.prop_click_wait, 1, 3)
         self.props_stack.addWidget(click_page)
 
         key_page = QWidget(self.props_stack)
-        key_layout = QHBoxLayout(key_page)
+        key_layout = QGridLayout(key_page)
         key_layout.setContentsMargins(0, 0, 0, 0)
-        key_layout.setSpacing(6)
+        key_layout.setHorizontalSpacing(6)
+        key_layout.setVerticalSpacing(6)
         self.prop_key = _KeyPickerButton(key_page, vk=KEYS["F"])
-        self.prop_key.setFixedWidth(112)
+        self.prop_key.setFixedWidth(100)
         self.prop_key_action = _ComboBox(key_page)
         self.prop_key_action.addItems(["按下", "抬起"])
-        self.prop_key_action.setFixedWidth(74)
+        self.prop_key_action.setFixedWidth(68)
         self.prop_key_wait = QLineEdit(key_page)
-        self.prop_key_wait.setFixedWidth(64)
-        for widget in (_dialog_text(key_page, "按键"), self.prop_key,
-                       _dialog_text(key_page, "动作"), self.prop_key_action,
-                       _dialog_text(key_page, "等待(ms)"), self.prop_key_wait):
-            key_layout.addWidget(widget)
-        key_layout.addStretch(1)
+        self.prop_key_wait.setFixedWidth(56)
+        key_layout.addWidget(_dialog_text(key_page, "按键"), 0, 0)
+        key_layout.addWidget(self.prop_key, 0, 1, 1, 3)
+        key_layout.addWidget(_dialog_text(key_page, "动作"), 1, 0)
+        key_layout.addWidget(self.prop_key_action, 1, 1)
+        key_layout.addWidget(_dialog_text(key_page, "等待(ms)"), 1, 2)
+        key_layout.addWidget(self.prop_key_wait, 1, 3)
         self.props_stack.addWidget(key_page)
 
         delay_page = QWidget(self.props_stack)
-        delay_layout = QHBoxLayout(delay_page)
+        delay_layout = QGridLayout(delay_page)
         delay_layout.setContentsMargins(0, 0, 0, 0)
-        delay_layout.setSpacing(6)
+        delay_layout.setHorizontalSpacing(6)
+        delay_layout.setVerticalSpacing(6)
         self.prop_delay_ms = QLineEdit(delay_page)
-        self.prop_delay_ms.setFixedWidth(84)
-        delay_layout.addWidget(_dialog_text(delay_page, "延时(ms)"))
-        delay_layout.addWidget(self.prop_delay_ms)
-        delay_layout.addStretch(1)
+        self.prop_delay_ms.setFixedWidth(72)
+        delay_layout.addWidget(_dialog_text(delay_page, "延时(ms)"), 0, 0)
+        delay_layout.addWidget(self.prop_delay_ms, 0, 1)
         self.props_stack.addWidget(delay_page)
         props_v.addWidget(self.props_stack)
-        right.addWidget(props_card)
+        self.prop_error = QLabel("", props_card)
+        self.prop_error.setObjectName("propError")
+        self.prop_error.setWordWrap(True)
+        self.prop_error.setMinimumHeight(14)
+        props_v.addWidget(self.prop_error)
+        props_col = QVBoxLayout()
+        props_col.setContentsMargins(0, 0, 0, 0)
+        props_col.setSpacing(0)
+        props_col.addWidget(props_card)
+        props_col.addStretch(1)
 
         # ---- 添加步骤
         add_card, add_v = _group(self, "添加步骤")
@@ -5127,7 +5273,7 @@ class ScriptDialog(_Dialog):
         self.button_box.addItems(["左键", "右键", "中键"])
         self.button_box.setFixedWidth(88)
         add_click = QPushButton("添加点击", add_card)
-        add_click.setObjectName("smallPrimary")
+        add_click.setObjectName("smallButton")
         add_click.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
         add_click.clicked.connect(self.add_click)
         for widget in (_dialog_text(add_card, "X"), self.x_edit,
@@ -5168,7 +5314,10 @@ class ScriptDialog(_Dialog):
             delay_row.addWidget(widget)
         delay_row.addStretch(1)
         add_v.addLayout(delay_row)
-        right.addWidget(add_card)
+        editor_left.addWidget(add_card)
+        editor_body.addLayout(editor_left, 1)
+        editor_body.addLayout(props_col, 0)
+        right.addLayout(editor_body, 1)
 
         # ---- 底部
         bottom = QHBoxLayout()
@@ -5205,7 +5354,11 @@ class ScriptDialog(_Dialog):
             shortcut.activated.connect(slot)
             self._shortcuts.append(shortcut)
 
-        self.resize(1120, 760)
+        if getattr(master, "_preview", False):
+            self.resize(1120, 760)
+            self.setMinimumSize(980, 560)
+        else:
+            _fit_window_size(self, 1120, 760, min_width=980, min_height=560)
         _center_dialog(master, self)
         self._refresh_library()
         self._saved_state = self._snapshot()
@@ -5373,6 +5526,10 @@ class ScriptDialog(_Dialog):
         self.stop_button.setEnabled((self._starting or self._running)
                                     and not self._stopping)
         self.once_box.setEnabled(not active)
+        live = self._starting or self._running
+        if bool(self.stop_button.property("running")) != live:
+            self.stop_button.setProperty("running", live)
+            _repolish_tree(self.stop_button)
 
     def _set_run_state(self, state: str) -> None:
         labels = {
@@ -5381,7 +5538,8 @@ class ScriptDialog(_Dialog):
             "running": ("运行中", "run"),
             "stopping": ("停止中…", "warn"),
             "stopped": ("已停止", "idle"),
-            "finished": ("已结束", "accent"),
+            "finished": ("已结束", "run"),
+            "unknown": ("状态未知", "warn"),
             "start_failed": ("启动失败", "danger"),
             "stop_failed": ("停止失败", "danger"),
         }
@@ -5392,7 +5550,17 @@ class ScriptDialog(_Dialog):
 
     # -- 属性检查器 ---------------------------------------------------
 
+    def _clear_prop_errors(self) -> None:
+        for widget in (self.prop_x, self.prop_y, self.prop_click_wait,
+                       self.prop_key_wait, self.prop_delay_ms):
+            if bool(widget.property("invalid")):
+                widget.setProperty("invalid", False)
+                _repolish_tree(widget)
+        if hasattr(self, "prop_error"):
+            self.prop_error.setText("")
+
     def _sync_inspector(self) -> None:
+        self._clear_prop_errors()
         self._updating_props = True
         try:
             index = self._selected()
@@ -5426,41 +5594,55 @@ class ScriptDialog(_Dialog):
     def _prop_changed(self, *_args) -> None:
         if self._updating_props:
             return
+        self._clear_prop_errors()
         index = self._selected()
         if index is None:
             return
         step = self.steps[index]
         kind = step.get("t")
-        try:
-            if kind == "click":
-                x = int(self.prop_x.text())
-                y = int(self.prop_y.text())
-                wait = int(self.prop_click_wait.text())
-                if x < 0 or y < 0 or wait < 0:
-                    raise ValueError
-                new = {"t": "click", "x": x, "y": y,
-                       "button": {"左键": "left", "右键": "right", "中键": "middle"}.get(
-                           self.prop_button.currentText(), "left"),
-                       "wait": wait}
-            elif kind == "key":
-                vk = self.prop_key.current_vk()
-                if not 1 <= vk <= 254:
-                    raise ValueError
-                wait = int(self.prop_key_wait.text())
-                if wait < 0:
-                    raise ValueError
-                new = {"t": "key", "vk": vk,
-                       "down": self.prop_key_action.currentText() == "按下",
-                       "wait": wait}
-            elif kind == "delay":
-                ms = int(self.prop_delay_ms.text())
-                if ms < 0:
-                    raise ValueError
-                new = {"t": "delay", "ms": ms}
-            else:
+        errors: list[str] = []
+
+        def read(widget: QLineEdit, name: str) -> int | None:
+            try:
+                value = int(widget.text())
+            except (TypeError, ValueError):
+                value = None
+            if value is None or value < 0:
+                widget.setProperty("invalid", True)
+                _repolish_tree(widget)
+                errors.append(f"{name}必须是非负整数")
+                return None
+            return value
+
+        if kind == "click":
+            x = read(self.prop_x, "X ")
+            y = read(self.prop_y, "Y ")
+            wait = read(self.prop_click_wait, "等待时间")
+            if errors:
+                self.prop_error.setText("；".join(errors))
                 return
-        except ValueError:
-            self._set_status("属性值无效：等待/延时必须是非负整数，坐标必须是非负整数", "warn")
+            new = {"t": "click", "x": x, "y": y,
+                   "button": {"左键": "left", "右键": "right", "中键": "middle"}.get(
+                       self.prop_button.currentText(), "left"),
+                   "wait": wait}
+        elif kind == "key":
+            vk = self.prop_key.current_vk()
+            wait = read(self.prop_key_wait, "等待时间")
+            if not 1 <= vk <= 254:
+                errors.append("按键无效")
+            if errors:
+                self.prop_error.setText("；".join(errors))
+                return
+            new = {"t": "key", "vk": vk,
+                   "down": self.prop_key_action.currentText() == "按下",
+                   "wait": wait}
+        elif kind == "delay":
+            ms = read(self.prop_delay_ms, "延时")
+            if errors:
+                self.prop_error.setText("；".join(errors))
+                return
+            new = {"t": "delay", "ms": ms}
+        else:
             return
         if new == step:
             return
@@ -5470,7 +5652,6 @@ class ScriptDialog(_Dialog):
         self._update_summary()
         self._update_title()
         self._update_history_buttons()
-        self._set_status("", "")
 
     # -- 撤销 / 重做 --------------------------------------------------
 
@@ -5605,7 +5786,7 @@ class ScriptDialog(_Dialog):
     def _update_title(self) -> None:
         name = self._script_path.stem if self._script_path else "未命名"
         dirty = " *" if self._dirty() else ""
-        self.setWindowTitle(f"点击脚本 · {self.sub.name} — {name}{dirty}")
+        self.setWindowTitle(f"脚本 · {self.sub.name} — {name}{dirty}")
         if self._script_path:
             self.path_label.setText(str(self._script_path))
             self.path_label.setToolTip(str(self._script_path))
@@ -5855,6 +6036,8 @@ class ScriptDialog(_Dialog):
             "cmd": "play", "steps": list(self.steps), "jitter": jitter,
             "delay_min": 0, "delay_max": delay, "once": once,
         }
+        self._stop_failed = False
+        self._poll_failures = 0
         self._starting = True
         self._gen += 1
         gen = self._gen
@@ -5915,6 +6098,8 @@ class ScriptDialog(_Dialog):
         self._poll_timer.stop()
         self._gen += 1
         self._stopping = True
+        self._stop_failed = False
+        self._poll_failures = 0
         self._set_status("正在停止…", "")
         self._set_run_state("stopping")
 
@@ -5927,16 +6112,23 @@ class ScriptDialog(_Dialog):
                 return
             if reply and reply.get("ok"):
                 self._running = False
+                self._stop_failed = False
+                self._poll_failures = 0
                 self._set_run_state("stopped")
                 self._set_status("已停止", "")
                 self.master.log.info("脚本已停止")
             else:
-                self._set_status("停止请求失败", "warn")
                 if self._running:
-                    self._set_run_state("running")
+                    self._stop_failed = True
+                    self._set_run_state("stop_failed")
+                    self._set_status("停止请求失败，脚本仍在运行，可再次点击停止", "warn")
+                    self._poll_timer.start()
+                    self._poll_tick()
                 elif self._starting:
+                    self._set_status("停止请求失败", "warn")
                     self._set_run_state("starting")
                 else:
+                    self._set_status("停止请求失败", "warn")
                     self._set_run_state("stop_failed")
 
         self.master._run_bg(work, done)
@@ -5964,6 +6156,7 @@ class ScriptDialog(_Dialog):
         except RuntimeError:
             return
         if reply and reply.get("ok"):
+            self._poll_failures = 0
             # 用 play 线程实际选中的通道，而不是实时探测的结果
             channel = str(reply.get("channel") or
                           ("Interception" if reply.get("mouse") else "SendInput"))
@@ -5986,15 +6179,26 @@ class ScriptDialog(_Dialog):
             if not reply.get("running"):
                 # 一次性脚本已跑完：停下来显示最终计数
                 self._running = False
+                self._stop_failed = False
                 self._poll_timer.stop()
-                self._set_run_state(
-                    "finished" if self.once_box.isChecked() else "stopped")
+                self._set_run_state("finished")
                 self._set_status(text.replace("运行中", "已结束"), tone)
                 return
-            if not self._running:
-                self._running = True
-                self._set_run_state("running")
+            self._running = True
+            desired = "stop_failed" if self._stop_failed else "running"
+            if self._run_state != desired:
+                self._set_run_state(desired)
+            if self._stop_failed:
+                text = "停止失败 · " + text
+                tone = "warn"
             self._set_status(text, tone)
+        else:
+            self._poll_failures += 1
+            if self._running and self._poll_failures >= 2:
+                if self._run_state != "unknown":
+                    self._set_run_state("unknown")
+                self._set_status(
+                    "状态未知：代理无响应或返回错误；可点击停止重试", "warn")
 
     # -- 文件 ---------------------------------------------------------
 

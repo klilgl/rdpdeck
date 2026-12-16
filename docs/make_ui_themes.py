@@ -8,9 +8,9 @@ html = BASE.read_text(encoding="utf-8")
 
 THEMES = {
     "a": {  # 墨蓝冷调
-        "BG": "#F1F3F8", "CARD": "#FFFFFF", "BORDER": "#E3E6EF", "TEXT": "#161A24", "MUTED": "#6B7280",
+    "BG": "#F1F3F8", "CARD": "#FFFFFF", "BORDER": "#E3E6EF", "TEXT": "#161A24", "MUTED": "#5F6675",
         "ACCENT": "#3346A8", "ACCENT_SOFT": "#EDEFFA", "ACCENT_BORDER": "#D6DBF5", "HOVER": "#F5F6FB",
-        "OK": "#2E7D5B", "OK_SOFT": "#E7F3ED", "WARN": "#A96A12", "WARN_SOFT": "#F8F0E3",
+    "OK": "#2E7D5B", "OK_SOFT": "#E7F3ED", "WARN": "#9A5E0A", "WARN_SOFT": "#F8F0E3",
         "DANGER": "#B83A3C", "DANGER_SOFT": "#F8E9E9",
         "STAGE": "#0B1020", "STAGE_BORDER": "#1A2238", "STAGE_GRID": "#141C32",
         "STAGE_TAG_BG": "#151E35", "STAGE_TAG_BORDER": "#263250", "STAGE_TAG_TEXT": "#A9B6D2",
