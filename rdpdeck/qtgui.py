@@ -46,10 +46,12 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QIcon,
+    QKeySequence,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
+    QShortcut,
     QTextBlockFormat,
     QTextCursor,
 )
@@ -66,12 +68,15 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QStyle,
     QStyleOptionButton,
     QTableWidget,
@@ -383,6 +388,13 @@ QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER;
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
 QLabel#scriptStatus[tone="warn"] { color: $WARN; }
+QLabel#scriptSummary { color: $MUTED; font-size: 11.5px; }
+QLabel#scriptPath { color: $MUTED; font-size: 11px; }
+QListWidget#scriptLibrary { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; outline: 0; padding: 4px; font-size: 12px; }
+QListWidget#scriptLibrary::item { padding: 5px 7px; border-radius: 6px; }
+QListWidget#scriptLibrary::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
+QListWidget#scriptLibrary::item:hover { background: $HOVER; }
+QStackedWidget#stepProps { background: transparent; }
 
 QMenu { background: $CARD; color: $TEXT; border: 1px solid $BORDER; padding: 6px; }
 QMenu::item { background: transparent; padding: 7px 26px 7px 12px; border-radius: 6px; font-size: 12.5px; }
@@ -4459,14 +4471,94 @@ class PasswordDialog(_Dialog):
         self.accept()
 
 
+class _ScriptStepTable(QTableWidget):
+    """脚本步骤表：支持拖拽排序和表格内快捷键。"""
+
+    delete_requested = Signal()
+    duplicate_requested = Signal()
+    move_requested = Signal(int)
+    undo_requested = Signal()
+    redo_requested = Signal()
+    reorder_requested = Signal(int, int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(0, 3, parent)
+        self.setHorizontalHeaderLabels(["#", "类型", "步骤内容"])
+        self.verticalHeader().setVisible(False)
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(0, 40)
+        self.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(1, 64)
+        self.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setShowGrid(False)
+        self.setMinimumHeight(200)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropOverwriteMode(False)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        key = event.key()
+        if key == Qt.Key.Key_Delete:
+            self.delete_requested.emit()
+            event.accept()
+            return
+        if ctrl and key == Qt.Key.Key_D:
+            self.duplicate_requested.emit()
+            event.accept()
+            return
+        if ctrl and key == Qt.Key.Key_Z:
+            (self.redo_requested if shift else self.undo_requested).emit()
+            event.accept()
+            return
+        if ctrl and key == Qt.Key.Key_Y:
+            self.redo_requested.emit()
+            event.accept()
+            return
+        if alt and key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.move_requested.emit(-1 if key == Qt.Key.Key_Up else 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if event.source() is not self:
+            event.ignore()
+            return
+        pos = event.position().toPoint()
+        target = self.rowAt(pos.y())
+        if target < 0:
+            target = max(0, self.rowCount() - 1) if pos.y() > 0 else 0
+        rows = sorted({index.row() for index in self.selectedIndexes()})
+        if rows:
+            self.reorder_requested.emit(rows[0], target)
+        event.accept()
+
+
 class ScriptDialog(_Dialog):
-    """步骤序列编辑器：点击 / 按键 / 延时，循环或一次性播放。"""
+    """脚本编辑器：脚本库 + 步骤表 + 属性检查器 + 播放控制。"""
 
     def __init__(self, master: "App", sub: core.Subsystem, sid: int) -> None:
         super().__init__(master, f"点击脚本 · {sub.name}")
         self.master = master
+        self.sub = sub
         self.sid = sid
         self.steps: list[dict] = []
+        self._script_path: Path | None = None
+        self._scripts_dir = core.data_dir() / "scripts"
+        self._undo_stack: list[list[dict]] = []
+        self._redo_stack: list[list[dict]] = []
+        self._saved_state: dict = {}
+        self._updating_props = False
         self._alive = True
         self._cleaned = False
         self._logged_failure = False
@@ -4479,147 +4571,386 @@ class ScriptDialog(_Dialog):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 14, 16, 14)
-        outer.setSpacing(8)
+        outer.setSpacing(10)
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(12)
 
-        # ---- 点击参数
-        row1 = QHBoxLayout()
-        row1.setContentsMargins(0, 0, 0, 0)
-        row1.setSpacing(6)
-        x0, y0 = master._default_click_point(sub)
-        self.x_edit = QLineEdit(str(x0))
-        self.x_edit.setFixedWidth(56)
-        self.y_edit = QLineEdit(str(y0))
-        self.y_edit.setFixedWidth(56)
-        self.button_box = _ComboBox(self)
-        self.button_box.addItems(["左键", "右键", "中键"])
-        self.button_box.setFixedWidth(92)
-        self.jitter_edit = QLineEdit("0")
+        # ---- 左侧：脚本库
+        left_widget = QWidget(self)
+        left = QVBoxLayout(left_widget)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(6)
+        left.addWidget(_dialog_text(left_widget, "脚本库"))
+        self.search_edit = QLineEdit(left_widget)
+        self.search_edit.setPlaceholderText("搜索脚本…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._filter_library)
+        left.addWidget(self.search_edit)
+        self.script_list = QListWidget(left_widget)
+        self.script_list.setObjectName("scriptLibrary")
+        self.script_list.setMinimumWidth(190)
+        self.script_list.setMaximumWidth(250)
+        self.script_list.itemClicked.connect(self._on_library_clicked)
+        left.addWidget(self.script_list, 1)
+        lib_buttons = QGridLayout()
+        lib_buttons.setContentsMargins(0, 0, 0, 0)
+        lib_buttons.setHorizontalSpacing(5)
+        lib_buttons.setVerticalSpacing(5)
+        self.new_btn = QPushButton("新建", left_widget)
+        self.open_btn = QPushButton("打开…", left_widget)
+        self.save_btn = QPushButton("保存", left_widget)
+        self.save_as_btn = QPushButton("另存为…", left_widget)
+        self.delete_btn = QPushButton("删除", left_widget)
+        for button in (self.new_btn, self.open_btn, self.save_btn,
+                       self.save_as_btn, self.delete_btn):
+            button.setObjectName("smallButton")
+        self.new_btn.clicked.connect(self.new_script)
+        self.open_btn.clicked.connect(self.load)
+        self.save_btn.clicked.connect(self.save)
+        self.save_as_btn.clicked.connect(self.save_as)
+        self.delete_btn.clicked.connect(self.delete_script)
+        lib_buttons.addWidget(self.new_btn, 0, 0)
+        lib_buttons.addWidget(self.open_btn, 0, 1)
+        lib_buttons.addWidget(self.save_btn, 1, 0)
+        lib_buttons.addWidget(self.save_as_btn, 1, 1)
+        lib_buttons.addWidget(self.delete_btn, 2, 0, 1, 2)
+        left.addLayout(lib_buttons)
+        self.path_label = QLabel("尚未保存", left_widget)
+        self.path_label.setObjectName("scriptPath")
+        self.path_label.setWordWrap(True)
+        left.addWidget(self.path_label)
+        left_widget.setMinimumWidth(205)
+        left_widget.setMaximumWidth(265)
+        body.addWidget(left_widget, 0)
+
+        # ---- 右侧：编辑区
+        right = QVBoxLayout()
+        right.setSpacing(6)
+        options = QHBoxLayout()
+        options.setContentsMargins(0, 0, 0, 0)
+        options.setSpacing(6)
+        self.jitter_edit = QLineEdit("0", self)
         self.jitter_edit.setFixedWidth(48)
-        self.delay_edit = QLineEdit("5")
+        self.delay_edit = QLineEdit("5", self)
         self.delay_edit.setFixedWidth(48)
-        for widget in (_dialog_text(self, "X"), self.x_edit, _dialog_text(self, "Y"), self.y_edit,
-                       _dialog_text(self, "按键"), self.button_box,
-                       _dialog_text(self, "抖动(px)"), self.jitter_edit,
-                       _dialog_text(self, "随机延时±ms"), self.delay_edit):
-            row1.addWidget(widget)
-        row1.addStretch(1)
-        outer.addLayout(row1)
+        self.summary = QLabel("", self)
+        self.summary.setObjectName("scriptSummary")
+        options.addWidget(_dialog_text(self, "点击抖动(px)"))
+        options.addWidget(self.jitter_edit)
+        options.addWidget(_dialog_text(self, "随机延时±ms"))
+        options.addWidget(self.delay_edit)
+        options.addSpacing(8)
+        options.addWidget(self.summary, 1)
+        right.addLayout(options)
+
+        self.table = _ScriptStepTable(self)
+        self.table.delete_requested.connect(self.delete)
+        self.table.duplicate_requested.connect(self.duplicate)
+        self.table.move_requested.connect(self.move)
+        self.table.undo_requested.connect(self.undo)
+        self.table.redo_requested.connect(self.redo)
+        self.table.reorder_requested.connect(self._reorder)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.setToolTip(
+            "拖拽行可调整顺序；Alt+↑/↓ 移动；Ctrl+D 复制；Delete 删除；"
+            "Ctrl+Z/Y 撤销/重做")
+        right.addWidget(self.table, 1)
+
+        tools = QHBoxLayout()
+        tools.setContentsMargins(0, 0, 0, 0)
+        tools.setSpacing(6)
+        self.move_up_btn = QPushButton("上移", self)
+        self.move_down_btn = QPushButton("下移", self)
+        self.duplicate_btn = QPushButton("复制", self)
+        self.delete_step_btn = QPushButton("删除", self)
+        self.clear_btn = QPushButton("清空", self)
+        self.move_up_btn.setToolTip("上移所选步骤 (Alt+↑)")
+        self.move_down_btn.setToolTip("下移所选步骤 (Alt+↓)")
+        self.duplicate_btn.setToolTip("复制所选步骤并插到其后 (Ctrl+D)")
+        self.delete_step_btn.setToolTip("删除所选步骤 (Delete)")
+        self.move_up_btn.clicked.connect(lambda: self.move(-1))
+        self.move_down_btn.clicked.connect(lambda: self.move(1))
+        self.duplicate_btn.clicked.connect(self.duplicate)
+        self.delete_step_btn.clicked.connect(self.delete)
+        self.clear_btn.clicked.connect(self.clear)
+        for button in (self.move_up_btn, self.move_down_btn, self.duplicate_btn,
+                       self.delete_step_btn, self.clear_btn):
+            button.setObjectName("smallButton")
+            tools.addWidget(button)
+        tools.addStretch(1)
+        self.undo_btn = QPushButton("撤销", self)
+        self.redo_btn = QPushButton("重做", self)
+        self.undo_btn.setToolTip("撤销步骤修改 (Ctrl+Z)")
+        self.redo_btn.setToolTip("重做步骤修改 (Ctrl+Y / Ctrl+Shift+Z)")
+        self.undo_btn.clicked.connect(self.undo)
+        self.redo_btn.clicked.connect(self.redo)
+        for button in (self.undo_btn, self.redo_btn):
+            button.setObjectName("smallButton")
+            tools.addWidget(button)
+        self._step_buttons = [self.move_up_btn, self.move_down_btn,
+                              self.duplicate_btn, self.delete_step_btn]
+        right.addLayout(tools)
+
+        props_card, props_v = _group(self, "步骤属性")
+        self.props_stack = QStackedWidget(props_card)
+        self.props_stack.setObjectName("stepProps")
+        self.props_stack.setMinimumHeight(64)
+        empty_page = QWidget(self.props_stack)
+        empty_layout = QVBoxLayout(empty_page)
+        empty_layout.setContentsMargins(0, 0, 0, 0)
+        empty_layout.addWidget(_hint(
+            empty_page, "选中左侧的一个步骤后，可在这里修改坐标、按键、等待等参数。"))
+        self.props_stack.addWidget(empty_page)
+
+        click_page = QWidget(self.props_stack)
+        click_layout = QHBoxLayout(click_page)
+        click_layout.setContentsMargins(0, 0, 0, 0)
+        click_layout.setSpacing(6)
+        self.prop_x = QLineEdit(click_page)
+        self.prop_x.setFixedWidth(60)
+        self.prop_y = QLineEdit(click_page)
+        self.prop_y.setFixedWidth(60)
+        self.prop_button = _ComboBox(click_page)
+        self.prop_button.addItems(["左键", "右键", "中键"])
+        self.prop_button.setFixedWidth(88)
+        self.prop_click_wait = QLineEdit(click_page)
+        self.prop_click_wait.setFixedWidth(64)
+        for widget in (_dialog_text(click_page, "X"), self.prop_x,
+                       _dialog_text(click_page, "Y"), self.prop_y,
+                       _dialog_text(click_page, "按键"), self.prop_button,
+                       _dialog_text(click_page, "等待(ms)"), self.prop_click_wait):
+            click_layout.addWidget(widget)
+        click_layout.addStretch(1)
+        self.props_stack.addWidget(click_page)
+
+        key_page = QWidget(self.props_stack)
+        key_layout = QHBoxLayout(key_page)
+        key_layout.setContentsMargins(0, 0, 0, 0)
+        key_layout.setSpacing(6)
+        self.prop_key = _ComboBox(key_page)
+        self.prop_key.addItems(sorted(KEYS))
+        self.prop_key.setFixedWidth(96)
+        self.prop_key_action = _ComboBox(key_page)
+        self.prop_key_action.addItems(["按下", "抬起"])
+        self.prop_key_action.setFixedWidth(74)
+        self.prop_key_wait = QLineEdit(key_page)
+        self.prop_key_wait.setFixedWidth(64)
+        for widget in (_dialog_text(key_page, "按键"), self.prop_key,
+                       _dialog_text(key_page, "动作"), self.prop_key_action,
+                       _dialog_text(key_page, "等待(ms)"), self.prop_key_wait):
+            key_layout.addWidget(widget)
+        key_layout.addStretch(1)
+        self.props_stack.addWidget(key_page)
+
+        delay_page = QWidget(self.props_stack)
+        delay_layout = QHBoxLayout(delay_page)
+        delay_layout.setContentsMargins(0, 0, 0, 0)
+        delay_layout.setSpacing(6)
+        self.prop_delay_ms = QLineEdit(delay_page)
+        self.prop_delay_ms.setFixedWidth(84)
+        delay_layout.addWidget(_dialog_text(delay_page, "延时(ms)"))
+        delay_layout.addWidget(self.prop_delay_ms)
+        delay_layout.addStretch(1)
+        self.props_stack.addWidget(delay_page)
+        props_v.addWidget(self.props_stack)
+        right.addWidget(props_card)
 
         # ---- 添加步骤
-        row2 = QHBoxLayout()
-        row2.setContentsMargins(0, 0, 0, 0)
-        row2.setSpacing(6)
-        add_click = QPushButton("添加点击")
+        add_card, add_v = _group(self, "添加步骤")
+        x0, y0 = master._default_click_point(sub)
+        click_row = QHBoxLayout()
+        click_row.setContentsMargins(0, 0, 0, 0)
+        click_row.setSpacing(6)
+        self.x_edit = QLineEdit(str(x0), add_card)
+        self.x_edit.setFixedWidth(56)
+        self.y_edit = QLineEdit(str(y0), add_card)
+        self.y_edit.setFixedWidth(56)
+        self.button_box = _ComboBox(add_card)
+        self.button_box.addItems(["左键", "右键", "中键"])
+        self.button_box.setFixedWidth(88)
+        add_click = QPushButton("添加点击", add_card)
         add_click.setObjectName("smallPrimary")
+        add_click.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
         add_click.clicked.connect(self.add_click)
-        self.key_box = _ComboBox(self)
+        for widget in (_dialog_text(add_card, "X"), self.x_edit,
+                       _dialog_text(add_card, "Y"), self.y_edit,
+                       _dialog_text(add_card, "按键"), self.button_box, add_click):
+            click_row.addWidget(widget)
+        click_row.addStretch(1)
+        add_v.addLayout(click_row)
+
+        key_row = QHBoxLayout()
+        key_row.setContentsMargins(0, 0, 0, 0)
+        key_row.setSpacing(6)
+        self.key_box = _ComboBox(add_card)
         self.key_box.addItems(sorted(KEYS))
         self.key_box.setCurrentText("F")
         self.key_box.setFixedWidth(92)
-        self.key_action_box = _ComboBox(self)
+        self.key_action_box = _ComboBox(add_card)
         self.key_action_box.addItems(["按下", "抬起"])
-        self.key_action_box.setFixedWidth(92)
-        add_key = QPushButton("添加按键")
+        self.key_action_box.setFixedWidth(88)
+        add_key = QPushButton("添加按键", add_card)
         add_key.setObjectName("smallButton")
+        add_key.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
         add_key.clicked.connect(self.add_key)
-        self.delay_ms_edit = QLineEdit("500")
+        for widget in (_dialog_text(add_card, "按键"), self.key_box,
+                       _dialog_text(add_card, "动作"), self.key_action_box, add_key):
+            key_row.addWidget(widget)
+        key_row.addStretch(1)
+        add_v.addLayout(key_row)
+
+        delay_row = QHBoxLayout()
+        delay_row.setContentsMargins(0, 0, 0, 0)
+        delay_row.setSpacing(6)
+        self.delay_ms_edit = QLineEdit("500", add_card)
         self.delay_ms_edit.setFixedWidth(64)
-        add_delay = QPushButton("添加延时")
+        add_delay = QPushButton("添加延时", add_card)
         add_delay.setObjectName("smallButton")
+        add_delay.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
         add_delay.clicked.connect(self.add_delay)
-        for widget in (add_click, self.key_box, self.key_action_box, add_key,
-                       self.delay_ms_edit, add_delay):
-            row2.addWidget(widget)
-        row2.addStretch(1)
-        outer.addLayout(row2)
-
-        # ---- 步骤表
-        self.table = QTableWidget(0, 2, self)
-        self.table.setHorizontalHeaderLabels(["#", "步骤"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 48)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.setMinimumHeight(200)
-        outer.addWidget(self.table, 1)
-
-        # ---- 编辑 / 文件
-        row3 = QHBoxLayout()
-        row3.setContentsMargins(0, 0, 0, 0)
-        row3.setSpacing(6)
-        for text, handler in (("上移", lambda: self.move(-1)), ("下移", lambda: self.move(1)),
-                              ("删除", self.delete), ("清空", self.clear)):
-            button = QPushButton(text)
-            button.setObjectName("smallButton")
-            button.clicked.connect(handler)
-            row3.addWidget(button)
-        row3.addStretch(1)
-        load_button = QPushButton("读取")
-        load_button.setObjectName("smallButton")
-        load_button.clicked.connect(self.load)
-        save_button = QPushButton("保存")
-        save_button.setObjectName("smallButton")
-        save_button.clicked.connect(self.save)
-        row3.addWidget(load_button)
-        row3.addWidget(save_button)
-        outer.addLayout(row3)
+        for widget in (_dialog_text(add_card, "延时(ms)"), self.delay_ms_edit, add_delay):
+            delay_row.addWidget(widget)
+        delay_row.addStretch(1)
+        add_v.addLayout(delay_row)
+        right.addWidget(add_card)
 
         # ---- 播放控制
         row4 = QHBoxLayout()
         row4.setContentsMargins(0, 0, 0, 0)
         row4.setSpacing(6)
-        start_button = QPushButton("开始")
+        start_button = QPushButton("开始", self)
         start_button.setObjectName("smallPrimary")
         start_button.clicked.connect(self.start)
-        stop_button = QPushButton("停止")
+        stop_button = QPushButton("停止", self)
         stop_button.setObjectName("smallButton")
         stop_button.clicked.connect(self.stop)
         self.once_box = _CheckBox("只跑一遍", self)
         self.status = QLabel("", self)
         self.status.setObjectName("scriptStatus")
         self.status.setWordWrap(True)
-        close_button = QPushButton("关闭")
+        close_button = QPushButton("关闭", self)
         close_button.setObjectName("smallButton")
-        close_button.clicked.connect(self.close)
+        close_button.clicked.connect(self.reject)
         row4.addWidget(start_button)
         row4.addWidget(stop_button)
         row4.addWidget(self.once_box)
         row4.addWidget(self.status, 1)
         row4.addWidget(close_button)
-        outer.addLayout(row4)
+        right.addLayout(row4)
+        body.addLayout(right, 1)
+        outer.addLayout(body)
 
-        self.resize(900, 620)
+        # ---- 信号
+        self.jitter_edit.textChanged.connect(self._global_changed)
+        self.delay_edit.textChanged.connect(self._global_changed)
+        self.once_box.toggled.connect(self._global_changed)
+        for edit in (self.prop_x, self.prop_y, self.prop_click_wait,
+                     self.prop_key_wait, self.prop_delay_ms):
+            edit.editingFinished.connect(self._prop_changed)
+        for combo in (self.prop_button, self.prop_key, self.prop_key_action):
+            combo.currentTextChanged.connect(self._prop_changed)
+
+        self._shortcuts = []
+        for sequence, slot in (
+                (QKeySequence.StandardKey.Save, self.save),
+                (QKeySequence.StandardKey.SaveAs, self.save_as),
+                (QKeySequence.StandardKey.Open, self.load),
+                (QKeySequence.StandardKey.New, self.new_script)):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(slot)
+            self._shortcuts.append(shortcut)
+
+        self.resize(1120, 760)
         _center_dialog(master, self)
+        self._refresh_library()
+        self._saved_state = self._snapshot()
+        self._refresh()
+        self._update_history_buttons()
 
     # -- 表格 ---------------------------------------------------------
 
-    def _refresh(self) -> None:
+    @staticmethod
+    def _item(text: str, *, align=None, color: str | None = None) -> QTableWidgetItem:
+        item = QTableWidgetItem(text)
+        item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                      | Qt.ItemFlag.ItemIsDragEnabled | Qt.ItemFlag.ItemIsDropEnabled)
+        if align is not None:
+            item.setTextAlignment(align)
+        if color is not None:
+            item.setForeground(QColor(color))
+        return item
+
+    def _refresh(self, select: int | None = None) -> None:
+        if select is None:
+            select = self.table.currentRow()
+        if select is not None and select < 0:
+            select = None
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
         for index, step in enumerate(self.steps, 1):
             row = self.table.rowCount()
             self.table.insertRow(row)
-            number = QTableWidgetItem(str(index))
-            number.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            number.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            desc = QTableWidgetItem(self._describe(step))
-            desc.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            self.table.setItem(row, 0, number)
-            self.table.setItem(row, 1, desc)
+            self.table.setItem(row, 0, self._item(
+                str(index), align=Qt.AlignmentFlag.AlignCenter))
+            self.table.setItem(row, 1, self._item(
+                self._type_name(step), color=self._type_color(step)))
+            self.table.setItem(row, 2, self._item(self._describe(step)))
+        if self.steps and select is not None:
+            select = max(0, min(select, len(self.steps) - 1))
+            self.table.setCurrentCell(select, 0)
+            self.table.selectRow(select)
+        else:
+            self.table.setCurrentItem(None)
+            self.table.clearSelection()
+        self.table.blockSignals(False)
+        self._update_controls()
+        self._sync_inspector()
+        self._update_summary()
+        self._update_title()
+        self._update_history_buttons()
+
+    def _refresh_row(self, index: int) -> None:
+        if not 0 <= index < self.table.rowCount() or index >= len(self.steps):
+            return
+        step = self.steps[index]
+        number = self.table.item(index, 0)
+        kind_item = self.table.item(index, 1)
+        desc = self.table.item(index, 2)
+        if number is not None:
+            number.setText(str(index + 1))
+        if kind_item is not None:
+            kind_item.setText(self._type_name(step))
+            kind_item.setForeground(QColor(self._type_color(step)))
+        if desc is not None:
+            desc.setText(self._describe(step))
+
+    @staticmethod
+    def _type_name(step: dict) -> str:
+        return {"click": "点击", "key": "按键", "delay": "延时"}.get(
+            step.get("t"), str(step.get("t") or "未知"))
+
+    def _type_color(self, step: dict) -> str:
+        palette = getattr(self.master, "_pal", {}) or {}
+        return {
+            "click": palette.get("ACCENT", "#3346A8"),
+            "key": palette.get("WARN", "#A96A12"),
+            "delay": palette.get("MUTED", "#6B7280"),
+        }.get(step.get("t"), palette.get("MUTED", "#6B7280"))
 
     def _describe(self, step: dict) -> str:
         kind = step.get("t")
         if kind == "click":
             name = {"left": "左键", "right": "右键", "middle": "中键"}.get(
                 step.get("button"), "左键")
-            return f"点击 ({step.get('x')}, {step.get('y')}) {name} · 等待 {step.get('wait', 0)} ms"
+            return (f"({step.get('x')}, {step.get('y')}) · {name} · "
+                    f"等待 {step.get('wait', 0)} ms")
         if kind == "key":
             action = "按下" if step.get("down") else "抬起"
-            return f"按键 {self._key_name(step.get('vk'))} {action} · 等待 {step.get('wait', 0)} ms"
-        return f"延时 {step.get('ms')} ms"
+            return f"{self._key_name(step.get('vk'))} · {action} · 等待 {step.get('wait', 0)} ms"
+        if kind == "delay":
+            return f"{step.get('ms')} ms"
+        return json.dumps(step, ensure_ascii=False)
 
     @staticmethod
     def _key_name(vk) -> str:
@@ -4628,12 +4959,29 @@ class ScriptDialog(_Dialog):
                 return name
         return f"VK({vk})"
 
+    def _selected(self):
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self.steps):
+            return None
+        return row
+
     def _xy(self):
         try:
-            return int(self.x_edit.text()), int(self.y_edit.text())
+            x, y = int(self.x_edit.text()), int(self.y_edit.text())
         except ValueError:
             show_error(self, "参数错误", "X / Y 必须是整数")
             return None
+        if x < 0 or y < 0:
+            show_error(self, "参数错误", "X / Y 不能为负数")
+            return None
+        return x, y
+
+    def _insert_step(self, step: dict) -> None:
+        index = self._selected()
+        insert_at = index + 1 if index is not None else len(self.steps)
+        self._push_steps_undo()
+        self.steps.insert(insert_at, step)
+        self._refresh(select=insert_at)
 
     def add_click(self) -> None:
         xy = self._xy()
@@ -4641,54 +4989,490 @@ class ScriptDialog(_Dialog):
             return
         button = {"左键": "left", "右键": "right", "中键": "middle"}.get(
             self.button_box.currentText(), "left")
-        self.steps.append({"t": "click", "x": xy[0], "y": xy[1], "button": button, "wait": 150})
-        self._refresh()
+        self._insert_step({"t": "click", "x": xy[0], "y": xy[1],
+                           "button": button, "wait": 150})
 
     def add_key(self) -> None:
         vk = KEYS.get(self.key_box.currentText())
         if vk is None:
             return
         down = self.key_action_box.currentText() == "按下"
-        self.steps.append({"t": "key", "vk": vk, "down": down, "wait": 80})
-        self._refresh()
+        self._insert_step({"t": "key", "vk": vk, "down": down, "wait": 80})
 
     def add_delay(self) -> None:
         try:
-            ms = max(0, int(self.delay_ms_edit.text()))
+            ms = int(self.delay_ms_edit.text())
         except ValueError:
             show_error(self, "参数错误", "延时必须是整数")
             return
-        self.steps.append({"t": "delay", "ms": ms})
-        self._refresh()
+        if ms < 0:
+            show_error(self, "参数错误", "延时不能为负数")
+            return
+        self._insert_step({"t": "delay", "ms": ms})
 
-    def _selected(self):
-        row = self.table.currentRow()
-        if row < 0 or row >= len(self.steps):
-            return None
-        return row
+    def _on_selection_changed(self) -> None:
+        self._sync_inspector()
+        self._update_controls()
+
+    def _update_controls(self) -> None:
+        has_selected = self._selected() is not None
+        for button in self._step_buttons:
+            button.setEnabled(has_selected)
+        self.clear_btn.setEnabled(bool(self.steps))
+
+    # -- 属性检查器 ---------------------------------------------------
+
+    def _sync_inspector(self) -> None:
+        self._updating_props = True
+        try:
+            index = self._selected()
+            if index is None:
+                self.props_stack.setCurrentIndex(0)
+                return
+            step = self.steps[index]
+            kind = step.get("t")
+            if kind == "click":
+                self.prop_x.setText(str(step.get("x", 0)))
+                self.prop_y.setText(str(step.get("y", 0)))
+                self.prop_button.setCurrentText({
+                    "left": "左键", "right": "右键", "middle": "中键",
+                }.get(step.get("button"), "左键"))
+                self.prop_click_wait.setText(str(step.get("wait", 0)))
+                self.props_stack.setCurrentIndex(1)
+            elif kind == "key":
+                name = self._key_name(step.get("vk"))
+                if self.prop_key.findText(name) < 0:
+                    self.prop_key.addItem(name)
+                self.prop_key.setCurrentText(name)
+                self.prop_key_action.setCurrentText(
+                    "按下" if step.get("down") else "抬起")
+                self.prop_key_wait.setText(str(step.get("wait", 0)))
+                self.props_stack.setCurrentIndex(2)
+            elif kind == "delay":
+                self.prop_delay_ms.setText(str(step.get("ms", 0)))
+                self.props_stack.setCurrentIndex(3)
+            else:
+                self.props_stack.setCurrentIndex(0)
+        finally:
+            self._updating_props = False
+
+    def _vk_from_text(self, text: str):
+        text = text.strip()
+        if text in KEYS:
+            return KEYS[text]
+        match = re.fullmatch(r"VK\((\d+)\)", text)
+        if match:
+            vk = int(match.group(1))
+            if 1 <= vk <= 254:
+                return vk
+        return None
+
+    def _prop_changed(self, *_args) -> None:
+        if self._updating_props:
+            return
+        index = self._selected()
+        if index is None:
+            return
+        step = self.steps[index]
+        kind = step.get("t")
+        try:
+            if kind == "click":
+                x = int(self.prop_x.text())
+                y = int(self.prop_y.text())
+                wait = int(self.prop_click_wait.text())
+                if x < 0 or y < 0 or wait < 0:
+                    raise ValueError
+                new = {"t": "click", "x": x, "y": y,
+                       "button": {"左键": "left", "右键": "right", "中键": "middle"}.get(
+                           self.prop_button.currentText(), "left"),
+                       "wait": wait}
+            elif kind == "key":
+                vk = self._vk_from_text(self.prop_key.currentText())
+                if vk is None:
+                    raise ValueError
+                wait = int(self.prop_key_wait.text())
+                if wait < 0:
+                    raise ValueError
+                new = {"t": "key", "vk": vk,
+                       "down": self.prop_key_action.currentText() == "按下",
+                       "wait": wait}
+            elif kind == "delay":
+                ms = int(self.prop_delay_ms.text())
+                if ms < 0:
+                    raise ValueError
+                new = {"t": "delay", "ms": ms}
+            else:
+                return
+        except ValueError:
+            self._set_status("属性值无效：等待/延时必须是非负整数，坐标必须是非负整数", "warn")
+            return
+        if new == step:
+            return
+        self._push_steps_undo()
+        self.steps[index] = new
+        self._refresh_row(index)
+        self._update_summary()
+        self._update_title()
+        self._update_history_buttons()
+        self._set_status("", "")
+
+    # -- 撤销 / 重做 --------------------------------------------------
+
+    def _push_steps_undo(self) -> None:
+        state = [dict(step) for step in self.steps]
+        if not self._undo_stack or self._undo_stack[-1] != state:
+            self._undo_stack.append(state)
+            if len(self._undo_stack) > 100:
+                del self._undo_stack[0]
+        self._redo_stack.clear()
+        self._update_history_buttons()
+
+    def _restore_steps(self, steps: list[dict]) -> None:
+        selected = self._selected()
+        self.steps = [dict(step) for step in steps]
+        self._refresh(select=selected if selected is not None else None)
+
+    def undo(self) -> None:
+        if not self._undo_stack:
+            return
+        current = [dict(step) for step in self.steps]
+        state = self._undo_stack.pop()
+        self._redo_stack.append(current)
+        self._restore_steps(state)
+
+    def redo(self) -> None:
+        if not self._redo_stack:
+            return
+        current = [dict(step) for step in self.steps]
+        state = self._redo_stack.pop()
+        self._undo_stack.append(current)
+        self._restore_steps(state)
+
+    def _update_history_buttons(self) -> None:
+        self.undo_btn.setEnabled(bool(self._undo_stack))
+        self.redo_btn.setEnabled(bool(self._redo_stack))
+
+    # -- 步骤操作 -----------------------------------------------------
+
+    def _reorder(self, source: int, target: int) -> None:
+        if source == target or not (0 <= source < len(self.steps)):
+            return
+        if not (0 <= target < len(self.steps)):
+            return
+        self._push_steps_undo()
+        step = self.steps.pop(source)
+        self.steps.insert(target, step)
+        self._refresh(select=target)
 
     def move(self, delta: int) -> None:
         index = self._selected()
         if index is None:
             return
         target = index + delta
-        if 0 <= target < len(self.steps):
-            self.steps[index], self.steps[target] = self.steps[target], self.steps[index]
-            self._refresh()
-            if target < self.table.rowCount():
-                self.table.selectRow(target)
-                self.table.setCurrentCell(target, 0)
+        if not 0 <= target < len(self.steps):
+            return
+        self._push_steps_undo()
+        self.steps[index], self.steps[target] = self.steps[target], self.steps[index]
+        self._refresh(select=target)
+
+    def duplicate(self) -> None:
+        index = self._selected()
+        if index is None:
+            return
+        self._push_steps_undo()
+        self.steps.insert(index + 1, dict(self.steps[index]))
+        self._refresh(select=index + 1)
 
     def delete(self) -> None:
         index = self._selected()
         if index is None:
             return
+        self._push_steps_undo()
         del self.steps[index]
-        self._refresh()
+        if self.steps:
+            self._refresh(select=min(index, len(self.steps) - 1))
+        else:
+            self._refresh(select=None)
 
     def clear(self) -> None:
+        if not self.steps:
+            return
+        self._push_steps_undo()
         self.steps.clear()
-        self._refresh()
+        self._refresh(select=None)
+
+    # -- 全局选项 / 状态 ----------------------------------------------
+
+    def _global_changed(self, *_args) -> None:
+        self._update_summary()
+        self._update_title()
+
+    def _step_snapshot(self) -> dict:
+        return {
+            "steps": [dict(step) for step in self.steps],
+            "jitter": self.jitter_edit.text(),
+            "delay": self.delay_edit.text(),
+            "once": bool(self.once_box.isChecked()),
+        }
+
+    def _snapshot(self) -> dict:
+        return self._step_snapshot()
+
+    def _dirty(self) -> bool:
+        return self._snapshot() != self._saved_state
+
+    def _update_summary(self) -> None:
+        try:
+            delay = max(0, int(self.delay_edit.text()))
+        except (TypeError, ValueError):
+            delay = 0
+        total_ms = 0.0
+        actions = 0
+        for step in self.steps:
+            kind = step.get("t")
+            try:
+                if kind == "delay":
+                    total_ms += max(0, int(step.get("ms", 0)))
+                else:
+                    actions += 1
+                    total_ms += max(0, int(step.get("wait", 0)))
+            except (TypeError, ValueError):
+                pass
+        total_ms += actions * (delay / 2.0)
+        mode = "一次性" if self.once_box.isChecked() else "循环"
+        if not self.steps:
+            self.summary.setText(f"还没有步骤 · {mode}")
+        else:
+            self.summary.setText(
+                f"{len(self.steps)} 步 · 一轮约 {total_ms / 1000:.1f} 秒 · {mode}")
+
+    def _update_title(self) -> None:
+        name = self._script_path.stem if self._script_path else "未命名"
+        dirty = " *" if self._dirty() else ""
+        self.setWindowTitle(f"点击脚本 · {self.sub.name} — {name}{dirty}")
+        if self._script_path:
+            self.path_label.setText(str(self._script_path))
+            self.path_label.setToolTip(str(self._script_path))
+        else:
+            self.path_label.setText("尚未保存")
+            self.path_label.setToolTip("使用「保存」或「另存为…」写入脚本库/文件")
+
+    # -- 脚本库 / 文件 -------------------------------------------------
+
+    def _refresh_library(self) -> None:
+        try:
+            self._scripts_dir.mkdir(parents=True, exist_ok=True)
+            files = sorted(self._scripts_dir.glob("*.json"),
+                           key=lambda p: p.stem.lower())
+        except OSError:
+            files = []
+        self.script_list.blockSignals(True)
+        self.script_list.clear()
+        for path in files:
+            item = QListWidgetItem(path.stem)
+            item.setData(Qt.ItemDataRole.UserRole, str(path))
+            item.setToolTip(str(path))
+            self.script_list.addItem(item)
+        self.script_list.blockSignals(False)
+        self._select_library_path(self._script_path)
+        self._filter_library(self.search_edit.text())
+
+    def _filter_library(self, text: str) -> None:
+        query = text.strip().lower()
+        for index in range(self.script_list.count()):
+            item = self.script_list.item(index)
+            item.setHidden(bool(query and query not in item.text().lower()))
+
+    def _select_library_path(self, path: Path | None) -> None:
+        self.script_list.blockSignals(True)
+        try:
+            self.script_list.setCurrentItem(None)
+            if path is None:
+                return
+            target = str(path)
+            for index in range(self.script_list.count()):
+                item = self.script_list.item(index)
+                if item.data(Qt.ItemDataRole.UserRole) == target:
+                    self.script_list.setCurrentItem(item)
+                    return
+        finally:
+            self.script_list.blockSignals(False)
+
+    def _on_library_clicked(self, item: QListWidgetItem) -> None:
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if not path:
+            return
+        target = Path(path)
+        if self._script_path is not None and target == self._script_path:
+            return
+        if not self._confirm_discard():
+            self._select_library_path(self._script_path)
+            return
+        self._load_path(target)
+
+    def _confirm_discard(self) -> bool:
+        if not self._dirty():
+            return True
+        name = self._script_path.name if self._script_path else "未命名脚本"
+        choice = _ask(
+            self, QMessageBox.Icon.Question, "保存修改",
+            f"「{name}」有未保存的修改。",
+            [("保存", QMessageBox.ButtonRole.AcceptRole),
+             ("不保存", QMessageBox.ButtonRole.DestructiveRole),
+             ("取消", QMessageBox.ButtonRole.RejectRole)],
+            default_index=0, escape_index=2)
+        if choice == 0:
+            return bool(self.save())
+        return choice == 1
+
+    @staticmethod
+    def _sanitize_steps(raw_steps: list) -> tuple[list[dict], int]:
+        out: list[dict] = []
+        skipped = 0
+        for raw in raw_steps:
+            if not isinstance(raw, dict):
+                skipped += 1
+                continue
+            kind = raw.get("t")
+            try:
+                if kind == "click":
+                    x = int(raw.get("x", 0))
+                    y = int(raw.get("y", 0))
+                    if x < 0 or y < 0:
+                        raise ValueError
+                    button = str(raw.get("button", "left"))
+                    if button not in ("left", "right", "middle"):
+                        button = "left"
+                    out.append({"t": "click", "x": x, "y": y, "button": button,
+                                "wait": max(0, int(raw.get("wait", 0)))})
+                elif kind == "key":
+                    vk = int(raw.get("vk", 0))
+                    if not 0 < vk < 256:
+                        raise ValueError
+                    out.append({"t": "key", "vk": vk,
+                                "down": bool(raw.get("down")),
+                                "wait": max(0, int(raw.get("wait", 0)))})
+                elif kind == "delay":
+                    out.append({"t": "delay", "ms": max(0, int(raw.get("ms", 0)))})
+                else:
+                    skipped += 1
+            except (TypeError, ValueError):
+                skipped += 1
+        return out, skipped
+
+    def _load_path(self, path: Path) -> bool:
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            show_error(self, "读取失败", str(exc))
+            return False
+        if not isinstance(payload, dict):
+            show_error(self, "读取失败", "脚本文件格式不正确")
+            return False
+        raw_steps = payload.get("steps", [])
+        if not isinstance(raw_steps, list):
+            show_error(self, "读取失败", "脚本 steps 必须是数组")
+            return False
+        steps, skipped = self._sanitize_steps(raw_steps)
+        self.steps = steps
+        self.jitter_edit.setText(str(payload.get("jitter", 0)))
+        self.delay_edit.setText(str(payload.get("delay", 5)))
+        self.once_box.setChecked(bool(payload.get("once", False)))
+        self._script_path = Path(path)
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._saved_state = self._snapshot()
+        self._refresh(select=0 if self.steps else None)
+        self._refresh_library()
+        self._select_library_path(self._script_path)
+        self._update_title()
+        if skipped:
+            self.master.log.warn(f"脚本中有 {skipped} 个无效步骤已忽略")
+            self._set_status(f"已读取：{Path(path).name}（忽略 {skipped} 个无效步骤）", "warn")
+        else:
+            self._set_status(f"已读取：{Path(path).name}", "ok")
+        self.master.log.ok(f"脚本已读取：{path}")
+        return True
+
+    def _save_to_path(self, path: Path) -> bool:
+        path = Path(path)
+        payload = {
+            "steps": self.steps,
+            "jitter": self.jitter_edit.text(),
+            "delay": self.delay_edit.text(),
+            "once": bool(self.once_box.isChecked()),
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        except OSError as exc:
+            show_error(self, "保存失败", str(exc))
+            return False
+        self._script_path = path
+        self._saved_state = self._snapshot()
+        self._refresh_library()
+        self._select_library_path(self._script_path)
+        self._update_title()
+        self.master.log.ok(f"脚本已保存：{path}")
+        self._set_status(f"已保存：{path.name}", "ok")
+        return True
+
+    def _new_blank(self) -> None:
+        self.steps = []
+        self.jitter_edit.setText("0")
+        self.delay_edit.setText("5")
+        self.once_box.setChecked(False)
+        self._script_path = None
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._saved_state = self._snapshot()
+        self._refresh(select=None)
+        self._refresh_library()
+        self._select_library_path(None)
+        self._update_title()
+
+    def new_script(self) -> None:
+        if not self._confirm_discard():
+            return
+        self._new_blank()
+        self.master.log.info("已新建空白脚本")
+
+    def delete_script(self) -> None:
+        item = self.script_list.currentItem()
+        if item is None:
+            show_info(self, "提示", "先在左侧选中要删除的脚本")
+            return
+        path = Path(item.data(Qt.ItemDataRole.UserRole))
+        if not ask_yes_no(self, "删除脚本",
+                          f"确定从脚本库删除「{path.stem}」？\n{path}"):
+            return
+        try:
+            path.unlink()
+        except OSError as exc:
+            show_error(self, "删除失败", str(exc))
+            return
+        self.master.log.ok(f"脚本已删除：{path}")
+        if self._script_path == path:
+            self._new_blank()
+            self._set_status(f"已删除：{path.name}", "")
+        else:
+            self._refresh_library()
+
+    def save_as(self) -> bool:
+        try:
+            self._scripts_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        suggested = (self._script_path.name if self._script_path
+                     else f"脚本_{self.sub.name}.json")
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "另存为脚本", str(self._scripts_dir / suggested), "JSON (*.json)")
+        if not path:
+            return False
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        return self._save_to_path(Path(path))
 
     # -- 播放 ---------------------------------------------------------
 
@@ -4831,43 +5615,33 @@ class ScriptDialog(_Dialog):
 
     # -- 文件 ---------------------------------------------------------
 
-    def save(self) -> None:
-        directory = core.data_dir() / "scripts"
-        directory.mkdir(parents=True, exist_ok=True)
-        path, _filter = QFileDialog.getSaveFileName(
-            self, "保存脚本", str(directory), "JSON (*.json)")
-        if not path:
-            return
-        if not path.lower().endswith(".json"):
-            path += ".json"
-        payload = {"steps": self.steps, "jitter": self.jitter_edit.text(),
-                   "delay": self.delay_edit.text(), "once": bool(self.once_box.isChecked())}
-        try:
-            Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2),
-                                  encoding="utf-8")
-        except OSError as exc:
-            show_error(self, "保存失败", str(exc))
-            return
-        self.master.log.ok(f"脚本已保存：{path}")
+    def save(self) -> bool:
+        if self._script_path is None:
+            return self.save_as()
+        return self._save_to_path(self._script_path)
 
     def load(self) -> None:
-        directory = core.data_dir() / "scripts"
-        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            self._scripts_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
         path, _filter = QFileDialog.getOpenFileName(
-            self, "读取脚本", str(directory), "JSON (*.json)")
+            self, "打开脚本", str(self._scripts_dir), "JSON (*.json)")
         if not path:
             return
-        try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            show_error(self, "读取失败", str(exc))
+        if not self._confirm_discard():
             return
-        self.steps = list(payload.get("steps", []))
-        self.jitter_edit.setText(str(payload.get("jitter", 0)))
-        self.delay_edit.setText(str(payload.get("delay", 5)))
-        self.once_box.setChecked(bool(payload.get("once", False)))
-        self._refresh()
-        self.master.log.ok(f"脚本已读取：{path}")
+        self._load_path(Path(path))
+
+    def reject(self) -> None:
+        if not self._confirm_discard():
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        # 统一走 reject，确保窗口 X 也触发未保存提示和播放清理。
+        event.ignore()
+        self.reject()
 
     def _cleanup(self) -> None:
         if self._cleaned:

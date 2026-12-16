@@ -207,6 +207,43 @@ def main() -> int:
     qtgui.launcher.agent_info = old_agent_info
     qtgui.launcher.agent_request = old_agent_request
 
+    # 12) 脚本编辑器：选中后插入、属性检查器、撤销/重做、复制、排序、保存/读取
+    editor = qtgui.ScriptDialog(w, sub, 3)
+    rqp._pump(30)
+    editor.x_edit.setText("11")
+    editor.y_edit.setText("22")
+    editor.add_click()
+    editor.delay_ms_edit.setText("250")
+    editor.add_delay()
+    check([s["t"] for s in editor.steps] == ["click", "delay"],
+          "add step inserts after the selected step")
+    editor.table.setCurrentCell(0, 0)
+    editor.table.selectRow(0)
+    rqp._pump(20)
+    check(editor.props_stack.currentIndex() == 1
+          and editor.prop_x.text() == "11",
+          "step inspector shows the selected click step")
+    editor.prop_x.setText("33")
+    editor._prop_changed()
+    check(editor.steps[0]["x"] == 33, "inspector edit updates the step")
+    editor.undo()
+    check(editor.steps[0]["x"] == 11, "undo restores the previous step state")
+    editor.redo()
+    check(editor.steps[0]["x"] == 33, "redo reapplies the step edit")
+    editor.duplicate()
+    check(len(editor.steps) == 3 and editor.steps[1] == editor.steps[0],
+          "duplicate inserts a copy after the selected step")
+    editor._reorder(0, 2)
+    check(editor.steps[-1]["x"] == 33, "drag reorder handler moves the step")
+    target = qtgui.core.data_dir() / "scripts" / "editor-check.json"
+    check(editor._save_to_path(target) is True
+          and target.is_file()
+          and editor._dirty() is False,
+          "editor saves to the scripts library and clears dirty state")
+    editor._new_blank()
+    check(editor._load_path(target) is True and bool(editor.steps),
+          "editor loads a saved script back")
+
     print("ALL CHECKS PASSED", flush=True)
     return 0
 
