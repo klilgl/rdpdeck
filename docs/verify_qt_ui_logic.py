@@ -240,6 +240,26 @@ def main() -> int:
     check(editor.props_stack.currentIndex() == 1
           and editor.prop_x.text() == "11",
           "step inspector shows the selected click step")
+    from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
+
+    def combo_text_fits(combo) -> bool:
+        option = QStyleOptionComboBox()
+        combo.initStyleOption(option)
+        rect = combo.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option,
+            QStyle.SubControl.SC_ComboBoxEditField, combo)
+        return rect.width() >= combo.fontMetrics().horizontalAdvance(
+            combo.currentText())
+
+    check(combo_text_fits(editor.prop_button)
+          and combo_text_fits(editor.prop_key_action),
+          "property combo edit fields fit their text")
+    check(editor.table.parentWidget() is editor.table_frame
+          and editor.table.frameWidth() == 0,
+          "step table is clipped by its rounded container")
+    check(type(editor.table).startDrag
+          is not qtgui.QAbstractItemView.startDrag,
+          "step table overrides drag start to avoid Qt's post-move cleanup")
     editor.prop_x.setText("33")
     editor._prop_changed()
     check(editor.steps[0]["x"] == 33, "inspector edit updates the step")

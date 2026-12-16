@@ -44,6 +44,7 @@ from string import Template
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QDrag,
     QFont,
     QIcon,
     QKeySequence,
@@ -358,7 +359,7 @@ QLineEdit:disabled { color: $MUTED; background: $HOVER; }
 QLineEdit[invalid="true"] { border: 1px solid $DANGER; }
 QLineEdit[invalid="true"]:focus { border: 1px solid $DANGER; }
 
-QComboBox { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 26px 5px 9px; font-size: 12.5px; min-height: 22px; }
+QComboBox { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 2px 5px 9px; font-size: 12.5px; min-height: 22px; }
 QComboBox:hover { border-color: $ACCENT_BORDER; }
 QComboBox:focus { border-color: $ACCENT; }
 QComboBox[open="true"] { border-color: $ACCENT; }
@@ -411,10 +412,14 @@ QPushButton#btnDanger:focus, QPushButton#moreButton:focus,
 QPushButton#smallDanger:focus { border-color: $ACCENT; }
 QCheckBox:focus { color: $ACCENT; }
 
-QTableWidget { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; gridline-color: $BORDER; font-size: 12px; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; }
-QTableWidget:focus { border-color: $ACCENT; }
+QFrame#tableFrame { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
+QFrame#tableFrame[focused="true"] { border-color: $ACCENT; }
+QTableWidget { background: transparent; color: $TEXT; border: none; border-radius: 0; gridline-color: $BORDER; font-size: 12px; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; }
 QTableWidget::item { padding: 4px 6px; }
 QTableWidget::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
+QHeaderView { background: transparent; border: none; }
+QHeaderView::section:first { border-top-left-radius: 9px; }
+QHeaderView::section:last { border-top-right-radius: 9px; }
 QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-bottom: 1px solid $BORDER; padding: 5px 8px; font-size: 11.5px; font-weight: 600; }
 QTableCornerButton::section { background: $HOVER; border: none; }
 
@@ -4932,6 +4937,7 @@ class _ScriptStepTable(QTableWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(0, 3, parent)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalHeaderLabels(["#", "类型", "步骤内容"])
         self.verticalHeader().setVisible(False)
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
@@ -4950,6 +4956,20 @@ class _ScriptStepTable(QTableWidget):
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
         self.setDragDropOverwriteMode(False)
+
+    def focusInEvent(self, event) -> None:  # noqa: N802
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.setProperty("focused", True)
+            _repolish_tree(parent)
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.setProperty("focused", False)
+            _repolish_tree(parent)
+        super().focusOutEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         mods = event.modifiers()
@@ -4978,6 +4998,37 @@ class _ScriptStepTable(QTableWidget):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def startDrag(self, supportedActions) -> None:  # noqa: N802
+        """使用自己的 QDrag，避免 QAbstractItemView 在拖拽结束后再删一次源行。
+
+        自定义 dropEvent 已经通过 reorder_requested 重建了步骤表；如果调用
+        QAbstractItemView 的默认 startDrag，它在 MoveAction 结束后还会执行
+        clearOrRemove()，把被拖动的源行从模型里删掉，于是步骤会在预览中消失。
+        """
+        rows = sorted({index.row() for index in self.selectedIndexes()})
+        if not rows:
+            return
+        indexes = []
+        for row in rows:
+            for column in range(self.columnCount()):
+                index = self.model().index(row, column)
+                if index.isValid():
+                    indexes.append(index)
+        mime = self.model().mimeData(indexes)
+        if mime is None:
+            return
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        rect = self.visualRect(self.model().index(rows[0], 0))
+        for row in rows[1:]:
+            rect = rect.united(self.visualRect(self.model().index(row, 0)))
+        if rect.isValid():
+            pixmap = self.viewport().grab(rect)
+            if not pixmap.isNull():
+                drag.setPixmap(pixmap)
+                drag.setHotSpot(QPoint(12, rect.height() // 2))
+        drag.exec(Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
 
     def dropEvent(self, event) -> None:  # noqa: N802
         if event.source() is not self:
@@ -5130,7 +5181,13 @@ class ScriptDialog(_Dialog):
         editor_left = QVBoxLayout()
         editor_left.setSpacing(6)
 
-        self.table = _ScriptStepTable(self)
+        self.table_frame = QFrame(self)
+        self.table_frame.setObjectName("tableFrame")
+        table_layout = QVBoxLayout(self.table_frame)
+        table_layout.setContentsMargins(1, 1, 1, 1)
+        table_layout.setSpacing(0)
+        self.table = _ScriptStepTable(self.table_frame)
+        table_layout.addWidget(self.table)
         self.table.delete_requested.connect(self.delete)
         self.table.duplicate_requested.connect(self.duplicate)
         self.table.move_requested.connect(self.move)
@@ -5141,7 +5198,7 @@ class ScriptDialog(_Dialog):
         self.table.setToolTip(
             "拖拽行可调整顺序；Alt+↑/↓ 移动；Ctrl+D 复制；Delete 删除；"
             "Ctrl+Z/Y 撤销/重做")
-        editor_left.addWidget(self.table, 1)
+        editor_left.addWidget(self.table_frame, 1)
 
         tools = QHBoxLayout()
         tools.setContentsMargins(0, 0, 0, 0)
