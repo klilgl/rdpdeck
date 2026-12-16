@@ -598,6 +598,19 @@ def _paint_icon(painter: QPainter, name: str, color: str, size: float) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(col)
         painter.drawEllipse(QPointF(12, 16.4), 1.15, 1.15)
+    elif name == "question":
+        # 直接画问号曲线，避免在圆形徽章里再嵌一个圆和小字号字体问号。
+        path = QPainterPath()
+        path.moveTo(8.2, 9.2)
+        path.cubicTo(8.5, 6.6, 10.4, 5.0, 12.5, 5.0)
+        path.cubicTo(14.8, 5.0, 16.5, 6.6, 16.5, 8.8)
+        path.cubicTo(16.5, 10.6, 15.4, 11.6, 14.0, 12.4)
+        path.cubicTo(12.8, 13.1, 12.2, 13.8, 12.2, 15.0)
+        path.lineTo(12.2, 15.4)
+        painter.drawPath(path)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawEllipse(QPointF(12.2, 18.4), 1.4, 1.4)
     elif name == "more":
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(col)
@@ -4341,7 +4354,7 @@ class _MessageDialog(_Dialog):
         elif icon == QMessageBox.Icon.Critical:
             kind, icon_name, role_color = "error", "error", "DANGER"
         elif icon == QMessageBox.Icon.Question:
-            kind, icon_name, role_color = "question", "help", "ACCENT"
+            kind, icon_name, role_color = "question", "question", "ACCENT"
         else:
             kind, icon_name, role_color = "info", "info", "ACCENT"
 
@@ -4362,7 +4375,7 @@ class _MessageDialog(_Dialog):
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedSize(38, 38)
         badge.setPixmap(_icon(icon_name, palette.get(role_color, "#3346A8"),
-                              20).pixmap(QSize(20, 20)))
+                              22).pixmap(QSize(22, 22)))
         top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)

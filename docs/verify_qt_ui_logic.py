@@ -351,6 +351,9 @@ def main() -> int:
           and [button.objectName() for button in prompt._buttons]
           == ["btnPrimary", "btnDanger", "btnGhost"],
           "save prompt uses the custom card dialog style")
+    badge = prompt.findChild(qtgui.QLabel, "messageBadge")
+    check(badge is not None and not badge.pixmap().isNull(),
+          "custom prompt renders its icon badge")
     prompt._buttons[1].click()
     rqp._pump(20)
     check(prompt.result_index == 1,
