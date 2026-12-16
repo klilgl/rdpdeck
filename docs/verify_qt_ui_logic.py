@@ -159,8 +159,9 @@ def main() -> int:
     check(w._default_click_point(sub) == (321, 654),
           "default click point follows capture-time subsystem cursor")
     script = qtgui.ScriptDialog(w, sub, 3)
-    check((script.x_edit.text(), script.y_edit.text()) == ("321", "654"),
-          "ScriptDialog X/Y default to capture point")
+    script.add_click()
+    check((script.steps[-1]["x"], script.steps[-1]["y"]) == (321, 654),
+          "ScriptDialog add-click defaults to capture point")
     click = qtgui.ClickDialog(w, sub, 3)
     check((click.x_edit.text(), click.y_edit.text()) == ("321", "654"),
           "ClickDialog X/Y default to capture point")
@@ -209,15 +210,18 @@ def main() -> int:
     qtgui.launcher.agent_info = old_agent_info
     qtgui.launcher.agent_request = old_agent_request
 
-    # 12) 脚本编辑器：选中后插入、属性检查器、撤销/重做、复制、排序、保存/读取
+    # 12) 脚本编辑器：inline 属性、撤销/重做、复制、排序、保存/读取
     editor = qtgui.ScriptDialog(w, sub, 3)
-    rqp._pump(30)
-    check(isinstance(editor.key_box, qtgui._KeyPickerButton)
-          and isinstance(editor.prop_key, qtgui._KeyPickerButton),
-          "key selection uses the keyboard-layout picker")
-    check(editor.button_box.maxVisibleItems() == 8
-          and editor.key_action_box.maxVisibleItems() == 8,
-          "remaining action/button combos cap popup at 8 rows")
+    editor.show()
+    rqp._pump(80)
+    check(isinstance(editor.library_toggle, qtgui.QToolButton)
+          and not editor.library_drawer.isVisible(),
+          "script library starts as a collapsed rail")
+    check(editor.save_btn.isVisible() and editor.save_as_btn.isVisible(),
+          "save controls stay visible while the library is collapsed")
+    check(isinstance(editor.preview, qtgui._ScriptPreview)
+          and editor.preview.isVisible(),
+          "script preview sits under the editor")
     picker = qtgui.KeyPickerDialog(editor, qtgui.KEYS["F"])
     picker_labels = {button.text() for button in picker.findChildren(qtgui.QPushButton)}
     check(set(qtgui.KEYS) <= picker_labels,
@@ -227,19 +231,27 @@ def main() -> int:
     page_down.click()
     check(picker.result_vk == qtgui.KEYS["PageDown"],
           "clicking a keyboard-layout key returns its VK")
-    editor.x_edit.setText("11")
-    editor.y_edit.setText("22")
     editor.add_click()
-    editor.delay_ms_edit.setText("250")
     editor.add_delay()
+    rqp._pump(40)
     check([s["t"] for s in editor.steps] == ["click", "delay"],
           "add step inserts after the selected step")
     editor.table.setCurrentCell(0, 0)
     editor.table.selectRow(0)
     rqp._pump(20)
-    check(editor.props_stack.currentIndex() == 1
-          and editor.prop_x.text() == "11",
-          "step inspector shows the selected click step")
+    click_editor = editor.table.cellWidget(0, 2)
+    delay_editor = editor.table.cellWidget(1, 2)
+    check(isinstance(click_editor, qtgui._StepRowEditor)
+          and isinstance(delay_editor, qtgui._StepRowEditor),
+          "step properties are edited directly inside the table")
+    click_editor.x_edit.setText("11")
+    click_editor.y_edit.setText("22")
+    click_editor.x_edit.editingFinished.emit()
+    delay_editor.ms_edit.setText("250")
+    delay_editor.ms_edit.editingFinished.emit()
+    check(editor.steps[0]["x"] == 11 and editor.steps[0]["y"] == 22
+          and editor.steps[1]["ms"] == 250,
+          "inline row editors update the step values")
     from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
 
     def combo_text_fits(combo) -> bool:
@@ -251,22 +263,31 @@ def main() -> int:
         return rect.width() >= combo.fontMetrics().horizontalAdvance(
             combo.currentText())
 
-    check(combo_text_fits(editor.prop_button)
-          and combo_text_fits(editor.prop_key_action),
-          "property combo edit fields fit their text")
+    check(combo_text_fits(click_editor.button_box),
+          "inline combo edit fields fit their text")
     check(editor.table.parentWidget() is editor.table_frame
           and editor.table.frameWidth() == 0,
           "step table is clipped by its rounded container")
     check(type(editor.table).startDrag
           is not qtgui.QAbstractItemView.startDrag,
           "step table overrides drag start to avoid Qt's post-move cleanup")
-    editor.prop_x.setText("33")
-    editor._prop_changed()
-    check(editor.steps[0]["x"] == 33, "inspector edit updates the step")
+    click_editor.x_edit.setText("bad")
+    click_editor.x_edit.editingFinished.emit()
+    rqp._pump(20)
+    check(click_editor.error.isVisible()
+          and bool(click_editor.x_edit.property("invalid")),
+          "inline validation shows the error on the row")
+    click_editor.x_edit.setText("33")
+    click_editor.x_edit.editingFinished.emit()
+    rqp._pump(20)
+    check(editor.steps[0]["x"] == 33, "inline edit updates the step")
     editor.undo()
+    rqp._pump(20)
     check(editor.steps[0]["x"] == 11, "undo restores the previous step state")
     editor.redo()
+    rqp._pump(20)
     check(editor.steps[0]["x"] == 33, "redo reapplies the step edit")
+    editor.table.selectRow(0)
     editor.duplicate()
     check(len(editor.steps) == 3 and editor.steps[1] == editor.steps[0],
           "duplicate inserts a copy after the selected step")
@@ -283,7 +304,31 @@ def main() -> int:
     check(editor.start_button.isEnabled() and not editor.stop_button.isEnabled()
           and editor.state_pill.text.text() == "未运行",
           "run bar reflects idle state with start enabled and stop disabled")
-    combo = editor.button_box
+    check(len(editor.preview._chips) == len(editor.steps),
+          "preview chips follow the edited steps")
+    table_width = editor.table.width()
+    editor.library_toggle.click()
+    rqp._pump(60)
+    check(editor.library_drawer.isVisible()
+          and editor.library_toggle.text() == "1",
+          "library rail opens the drawer and shows script count")
+    check(editor.table.width() == table_width
+          and editor.library_drawer.x() == 0,
+          "library drawer expands rightwards without reflowing the table")
+    editor.library_toggle.click()
+    rqp._pump(30)
+    check(not editor.library_drawer.isVisible(),
+          "library rail closes the drawer again")
+    editor.preview.play.click()
+    rqp._pump(80)
+    check(editor.preview._timer.isActive(),
+          "simulated preview highlights steps without running the script")
+    editor.preview.stop()
+    combo = qtgui._ComboBox(editor)
+    combo.addItems(["左键", "右键", "中键"])
+    combo.setFixedWidth(120)
+    combo.show()
+    rqp._pump(30)
     combo.showPopup()
     rqp._pump(80)
     popup = combo._popup

@@ -41,7 +41,18 @@ from ctypes import wintypes as wt
 from pathlib import Path
 from string import Template
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QEvent,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QDrag,
@@ -84,6 +95,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -427,15 +439,36 @@ QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER;
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
 QLabel#scriptStatus[tone="warn"] { color: $WARN; }
-QLabel#propError { color: $DANGER; font-size: 11px; }
-QLabel#scriptSummary { color: $MUTED; font-size: 11.5px; }
+QLabel#rowFieldLabel { color: $MUTED; font-size: 11px; }
+QLabel#rowError { color: $DANGER; font-size: 11px; }
+QLineEdit#rowEdit { padding: 4px 6px; border-radius: 7px; font-size: 12px; }
+QComboBox#rowCombo { padding: 4px 2px 4px 7px; font-size: 12px; min-height: 18px; }
 QLabel#scriptPath { color: $MUTED; font-size: 11.5px; }
+QToolButton#libraryToggle { background: transparent; color: $MUTED; border: 1px solid transparent; border-radius: 10px; padding: 4px 2px; font-size: 10.5px; font-weight: 600; }
+QToolButton#libraryToggle:hover { background: $HOVER; color: $TEXT; }
+QToolButton#libraryToggle:focus { border-color: $ACCENT; }
+QToolButton#libraryToggle[open="true"] { background: $ACCENT_SOFT; color: $ACCENT; border-color: $ACCENT_BORDER; }
+QFrame#scriptLibraryDrawer { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
+QFrame#scriptPreview { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
+QLabel#previewTitle { color: $MUTED; font-size: 11.5px; font-weight: 600; }
+QLabel#previewSummary { color: $MUTED; font-size: 11.5px; }
+QScrollArea#previewScroll { background: transparent; border: none; }
+QWidget#previewStrip { background: transparent; }
+QFrame#previewChip { background: $HOVER; border: 1px solid $BORDER; border-radius: 8px; }
+QFrame#previewChip[kind="click"] { background: $ACCENT_SOFT; border-color: $ACCENT_BORDER; }
+QFrame#previewChip[kind="key"] { background: $WARN_SOFT; }
+QFrame#previewChip[active="true"] { background: $ACCENT; border-color: $ACCENT; }
+QLabel#previewChipTitle { color: $TEXT; font-size: 12px; font-weight: 600; }
+QFrame#previewChip[kind="click"] QLabel#previewChipTitle { color: $ACCENT; }
+QFrame#previewChip[kind="key"] QLabel#previewChipTitle { color: $WARN; }
+QLabel#previewChipDetail { color: $MUTED; font-size: 11px; }
+QFrame#previewChip[active="true"] QLabel#previewChipTitle,
+QFrame#previewChip[active="true"] QLabel#previewChipDetail { color: #FFFFFF; }
 QListWidget#scriptLibrary { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; outline: 0; padding: 4px; font-size: 12px; }
 QListWidget#scriptLibrary:focus { border-color: $ACCENT; }
 QListWidget#scriptLibrary::item { padding: 5px 7px; border-radius: 6px; }
 QListWidget#scriptLibrary::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
 QListWidget#scriptLibrary::item:hover { background: $HOVER; }
-QStackedWidget#stepProps { background: transparent; }
 
 QMenu { background: $CARD; color: $TEXT; border: 1px solid $BORDER; padding: 6px; }
 QMenu::item { background: transparent; padding: 7px 26px 7px 12px; border-radius: 6px; font-size: 12.5px; }
@@ -538,6 +571,10 @@ def _paint_icon(painter: QPainter, name: str, color: str, size: float) -> None:
         painter.setBrush(col)
         for x in (6.5, 12.0, 17.5):
             painter.drawEllipse(QPointF(x, 12), 1.5, 1.5)
+    elif name == "library":
+        painter.drawRoundedRect(QRectF(4, 5, 16, 4), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(4, 10, 16, 4), 1.5, 1.5)
+        painter.drawRoundedRect(QRectF(4, 15, 16, 4), 1.5, 1.5)
     painter.restore()
 
 
@@ -4752,7 +4789,7 @@ class KeyPickerDialog(_Dialog):
         header.addWidget(_dialog_text(self, "点击键盘布局上的按键"))
         header.addStretch(1)
         current = QLabel(f"当前：{vk_name(self._current_vk)}", self)
-        current.setObjectName("scriptSummary")
+        current.setObjectName("dialogHint")
         header.addWidget(current)
         outer.addLayout(header)
 
@@ -4938,8 +4975,9 @@ class _ScriptStepTable(QTableWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(0, 3, parent)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalHeaderLabels(["#", "类型", "步骤内容"])
+        self.setHorizontalHeaderLabels(["#", "类型", "步骤属性"])
         self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(40)
         self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(0, 40)
         self.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -5021,8 +5059,13 @@ class _ScriptStepTable(QTableWidget):
         drag = QDrag(self)
         drag.setMimeData(mime)
         rect = self.visualRect(self.model().index(rows[0], 0))
+        for column in range(1, self.columnCount()):
+            rect = rect.united(self.visualRect(
+                self.model().index(rows[0], column)))
         for row in rows[1:]:
-            rect = rect.united(self.visualRect(self.model().index(row, 0)))
+            for column in range(self.columnCount()):
+                rect = rect.united(self.visualRect(
+                    self.model().index(row, column)))
         if rect.isValid():
             pixmap = self.viewport().grab(rect)
             if not pixmap.isNull():
@@ -5044,8 +5087,333 @@ class _ScriptStepTable(QTableWidget):
         event.accept()
 
 
+class _StepRowEditor(QWidget):
+    """直接嵌在步骤表里的行内属性编辑器。"""
+
+    changed = Signal(int, dict)
+    activated = Signal(int)
+
+    def __init__(self, dialog: "ScriptDialog", row: int, step: dict) -> None:
+        super().__init__(dialog)
+        self._dialog = dialog
+        self._row = row
+        self._kind = str(step.get("t") or "")
+        self._line_edits: list[QLineEdit] = []
+        self._activation_widgets: list[QWidget] = []
+        self._drag_origin: QPoint | None = None
+        self._updating = True
+        self.setObjectName("stepRowEditor")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setSpacing(6)
+
+        def label(text: str) -> QLabel:
+            widget = QLabel(text, self)
+            widget.setObjectName("rowFieldLabel")
+            self._activation_widgets.append(widget)
+            return widget
+
+        def line(text: str, width: int) -> QLineEdit:
+            widget = QLineEdit(text, self)
+            widget.setObjectName("rowEdit")
+            widget.setFixedWidth(width)
+            self._line_edits.append(widget)
+            self._activation_widgets.append(widget)
+            return widget
+
+        def combo(items: list[str], width: int) -> _ComboBox:
+            widget = _ComboBox(self)
+            widget.setObjectName("rowCombo")
+            widget.addItems(items)
+            widget.setFixedWidth(width)
+            self._activation_widgets.append(widget)
+            return widget
+
+        if self._kind == "click":
+            self.x_edit = line(str(step.get("x", 0)), 56)
+            self.y_edit = line(str(step.get("y", 0)), 56)
+            self.button_box = combo(["左键", "右键", "中键"], 86)
+            self.button_box.setCurrentText({
+                "left": "左键", "right": "右键", "middle": "中键",
+            }.get(step.get("button"), "左键"))
+            self.wait_edit = line(str(step.get("wait", 0)), 56)
+            for widget in (label("X"), self.x_edit, label("Y"), self.y_edit,
+                           self.button_box, label("等待"), self.wait_edit):
+                layout.addWidget(widget)
+        elif self._kind == "key":
+            self.key_button = _KeyPickerButton(self, vk=int(step.get("vk", 0)))
+            self.key_button.setFixedWidth(128)
+            self._activation_widgets.append(self.key_button)
+            self.action_box = combo(["按下", "抬起"], 76)
+            self.action_box.setCurrentText(
+                "按下" if step.get("down") else "抬起")
+            self.wait_edit = line(str(step.get("wait", 0)), 56)
+            for widget in (self.key_button, self.action_box,
+                           label("等待"), self.wait_edit):
+                layout.addWidget(widget)
+        elif self._kind == "delay":
+            self.ms_edit = line(str(step.get("ms", 0)), 72)
+            for widget in (label("延时"), self.ms_edit, label("ms")):
+                layout.addWidget(widget)
+        else:
+            layout.addWidget(label(f"未知步骤：{self._kind}"))
+
+        self.error = QLabel("", self)
+        self.error.setObjectName("rowError")
+        self.error.hide()
+        layout.addWidget(self.error)
+        layout.addStretch(1)
+        for widget in self._activation_widgets:
+            widget.installEventFilter(self)
+        if self._kind in ("click", "key"):
+            for widget in self._line_edits:
+                widget.editingFinished.connect(self._emit)
+            for widget in self.findChildren(_ComboBox):
+                widget.currentTextChanged.connect(self._emit)
+            if self._kind == "key":
+                self.key_button.currentTextChanged.connect(self._emit)
+        elif self._kind == "delay":
+            self.ms_edit.editingFinished.connect(self._emit)
+        self._updating = False
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.FocusIn):
+            self.activated.emit(self._row)
+        return super().eventFilter(obj, event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        self._drag_origin = (event.position().toPoint()
+                             if event.button() == Qt.MouseButton.LeftButton
+                             else None)
+        self.activated.emit(self._row)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if (self._drag_origin is not None
+                and event.buttons() & Qt.MouseButton.LeftButton
+                and (event.position().toPoint() - self._drag_origin)
+                .manhattanLength() >= QApplication.startDragDistance()):
+            self._drag_origin = None
+            self._dialog.table.startDrag(Qt.DropAction.MoveAction)
+            return
+        super().mouseMoveEvent(event)
+
+    def _clear_invalid(self) -> None:
+        for widget in self._line_edits:
+            if bool(widget.property("invalid")):
+                widget.setProperty("invalid", False)
+                _repolish_tree(widget)
+        self.error.clear()
+        self.error.hide()
+
+    def _emit(self, *_args) -> None:
+        if self._updating:
+            return
+        self._clear_invalid()
+        errors: list[str] = []
+
+        def read(widget: QLineEdit, name: str) -> int | None:
+            try:
+                value = int(widget.text())
+            except (TypeError, ValueError):
+                value = None
+            if value is None or value < 0:
+                widget.setProperty("invalid", True)
+                _repolish_tree(widget)
+                errors.append(f"{name}必须是非负整数")
+                return None
+            return value
+
+        if self._kind == "click":
+            x = read(self.x_edit, "X ")
+            y = read(self.y_edit, "Y ")
+            wait = read(self.wait_edit, "等待时间")
+            if errors:
+                self.error.setText("；".join(errors))
+                self.error.show()
+                return
+            new = {"t": "click", "x": x, "y": y,
+                   "button": {"左键": "left", "右键": "right", "中键": "middle"}.get(
+                       self.button_box.currentText(), "left"),
+                   "wait": wait}
+        elif self._kind == "key":
+            wait = read(self.wait_edit, "等待时间")
+            vk = self.key_button.current_vk()
+            if not 1 <= vk <= 254:
+                errors.append("按键无效")
+            if errors:
+                self.error.setText("；".join(errors))
+                self.error.show()
+                return
+            new = {"t": "key", "vk": vk,
+                   "down": self.action_box.currentText() == "按下",
+                   "wait": wait}
+        elif self._kind == "delay":
+            ms = read(self.ms_edit, "延时")
+            if errors:
+                self.error.setText("；".join(errors))
+                self.error.show()
+                return
+            new = {"t": "delay", "ms": ms}
+        else:
+            return
+        self.changed.emit(self._row, new)
+
+    def focus_first(self) -> None:
+        if self._kind == "click":
+            self.x_edit.setFocus()
+            self.x_edit.selectAll()
+        elif self._kind == "key":
+            self.key_button.setFocus()
+        elif self._kind == "delay":
+            self.ms_edit.setFocus()
+            self.ms_edit.selectAll()
+
+
+class _ScriptPreview(QFrame):
+    """脚本执行顺序预览：时间线芯片 + 只高亮的模拟播放。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("scriptPreview")
+        self.setSizePolicy(QSizePolicy.Policy.Preferred,
+                           QSizePolicy.Policy.Fixed)
+        self._slots: list[dict] = []
+        self._chips: list[QFrame] = []
+        self._sim_ranges: list[tuple[int, int]] = []
+        self._sim_total = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(30)
+        self._timer.timeout.connect(self._tick)
+        self._elapsed = QElapsedTimer()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(6)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+        title = QLabel("执行顺序预览", self)
+        title.setObjectName("previewTitle")
+        self.summary = QLabel("", self)
+        self.summary.setObjectName("previewSummary")
+        self.summary.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                   QSizePolicy.Policy.Preferred)
+        self.play = QPushButton("模拟播放", self)
+        self.play.setObjectName("smallButton")
+        self.play.setToolTip("只高亮步骤，不发送输入；时间按当前等待/延时估算")
+        self.play.clicked.connect(self.toggle)
+        head.addWidget(title)
+        head.addWidget(self.summary, 1)
+        head.addWidget(self.play)
+        outer.addLayout(head)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("previewScroll")
+        self.scroll.setWidgetResizable(False)
+        self.scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setFixedHeight(76)
+        self.strip = QWidget(self.scroll)
+        self.strip.setObjectName("previewStrip")
+        self.strip.setFixedHeight(62)
+        self.strip_layout = QHBoxLayout(self.strip)
+        self.strip_layout.setContentsMargins(2, 2, 2, 2)
+        self.strip_layout.setSpacing(6)
+        self.strip_layout.addStretch(1)
+        self.scroll.setWidget(self.strip)
+        outer.addWidget(self.scroll)
+
+    def set_slots(self, slots: list[dict], summary: str) -> None:
+        self.stop()
+        self._slots = list(slots)
+        self.summary.setText(summary)
+        while self.strip_layout.count():
+            item = self.strip_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._chips = []
+        self._sim_ranges = []
+        self._sim_total = 0
+        fm = self.fontMetrics()
+        for index, slot in enumerate(self._slots):
+            title_text = f"{index + 1:02d}  {slot['title']}"
+            detail_text = str(slot.get("detail") or "")
+            chip = QFrame(self.strip)
+            chip.setObjectName("previewChip")
+            chip.setProperty("kind", slot.get("kind", "delay"))
+            chip.setProperty("active", False)
+            chip_layout = QVBoxLayout(chip)
+            chip_layout.setContentsMargins(9, 4, 9, 4)
+            chip_layout.setSpacing(0)
+            title = QLabel(title_text, chip)
+            title.setObjectName("previewChipTitle")
+            detail = QLabel(detail_text, chip)
+            detail.setObjectName("previewChipDetail")
+            chip_layout.addWidget(title)
+            chip_layout.addWidget(detail)
+            width = max(100, fm.horizontalAdvance(title_text) + 22,
+                        fm.horizontalAdvance(detail_text) + 22)
+            chip.setFixedSize(width, 56)
+            chip.setToolTip(
+                f"{title_text} · {detail_text} · 开始 {int(slot['start'])} ms")
+            self.strip_layout.addWidget(chip)
+            self._chips.append(chip)
+            visible_ms = max(90, int(slot["end"] - slot["start"]))
+            self._sim_ranges.append((self._sim_total,
+                                     self._sim_total + visible_ms))
+            self._sim_total += visible_ms
+        total_width = sum(chip.width() for chip in self._chips)
+        total_width += max(0, len(self._chips) - 1) * 6 + 8
+        self.strip.setFixedWidth(max(1, total_width))
+        self.play.setEnabled(bool(self._slots))
+        if not self._slots:
+            self.summary.setText("添加步骤后即可预览")
+
+    def toggle(self) -> None:
+        if self._timer.isActive():
+            self.stop()
+        elif self._slots:
+            self._elapsed.start()
+            self._timer.start()
+            self.play.setText("停止预览")
+            self._tick()
+
+    def stop(self) -> None:
+        if self._timer.isActive():
+            self._timer.stop()
+        self.play.setText("模拟播放")
+        self._set_active(-1)
+
+    def _set_active(self, index: int) -> None:
+        for i, chip in enumerate(self._chips):
+            active = i == index
+            if bool(chip.property("active")) != active:
+                chip.setProperty("active", active)
+                _repolish_tree(chip)
+        if 0 <= index < len(self._chips):
+            chip = self._chips[index]
+            self.scroll.ensureVisible(chip.x() + chip.width() // 2, 28,
+                                      chip.width() // 2 + 2, 0)
+
+    def _tick(self) -> None:
+        now = self._elapsed.elapsed()
+        for index, (start, end) in enumerate(self._sim_ranges):
+            if start <= now < end:
+                self._set_active(index)
+                return
+        if now >= self._sim_total:
+            self.stop()
+
+    def cleanup(self) -> None:
+        self.stop()
+
+
 class ScriptDialog(_Dialog):
-    """脚本编辑器：脚本库 + 步骤表 + 属性检查器 + 播放控制。"""
+    """脚本编辑器：脚本库抽屉 + 内联步骤表 + 时间线预览 + 播放控制。"""
 
     def __init__(self, master: "App", sub: core.Subsystem, sid: int) -> None:
         super().__init__(master, f"脚本 · {sub.name}")
@@ -5058,7 +5426,6 @@ class ScriptDialog(_Dialog):
         self._undo_stack: list[list[dict]] = []
         self._redo_stack: list[list[dict]] = []
         self._saved_state: dict = {}
-        self._updating_props = False
         self._alive = True
         self._cleaned = False
         self._logged_failure = False
@@ -5081,59 +5448,35 @@ class ScriptDialog(_Dialog):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(12)
 
-        # ---- 左侧：脚本库
-        left_widget = QWidget(self)
-        left = QVBoxLayout(left_widget)
-        left.setContentsMargins(0, 0, 0, 0)
-        left.setSpacing(6)
-        left.addWidget(_dialog_text(left_widget, "脚本库"))
-        self.search_edit = QLineEdit(left_widget)
-        self.search_edit.setPlaceholderText("搜索脚本…")
-        self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.textChanged.connect(self._filter_library)
-        left.addWidget(self.search_edit)
-        self.script_list = QListWidget(left_widget)
-        self.script_list.setObjectName("scriptLibrary")
-        self.script_list.setMinimumWidth(190)
-        self.script_list.setMaximumWidth(250)
-        self.script_list.itemClicked.connect(self._on_library_clicked)
-        self.script_list.itemActivated.connect(self._on_library_clicked)
-        left.addWidget(self.script_list, 1)
-        lib_buttons = QGridLayout()
-        lib_buttons.setContentsMargins(0, 0, 0, 0)
-        lib_buttons.setHorizontalSpacing(5)
-        lib_buttons.setVerticalSpacing(5)
-        self.new_btn = QPushButton("新建", left_widget)
-        self.open_btn = QPushButton("打开…", left_widget)
-        self.save_btn = QPushButton("保存", left_widget)
-        self.save_as_btn = QPushButton("另存为…", left_widget)
-        self.delete_btn = QPushButton("删除", left_widget)
-        for button in (self.new_btn, self.open_btn, self.save_btn,
-                       self.save_as_btn, self.delete_btn):
-            button.setObjectName("smallButton")
-        self.delete_btn.setObjectName("smallDanger")
-        self.new_btn.clicked.connect(self.new_script)
-        self.open_btn.clicked.connect(self.load)
-        self.save_btn.clicked.connect(self.save)
-        self.save_as_btn.clicked.connect(self.save_as)
-        self.delete_btn.clicked.connect(self.delete_script)
-        lib_buttons.addWidget(self.new_btn, 0, 0)
-        lib_buttons.addWidget(self.open_btn, 0, 1)
-        lib_buttons.addWidget(self.save_btn, 1, 0)
-        lib_buttons.addWidget(self.save_as_btn, 1, 1)
-        lib_buttons.addWidget(self.delete_btn, 2, 0, 1, 2)
-        left.addLayout(lib_buttons)
-        self.path_label = QLabel("尚未保存", left_widget)
-        self.path_label.setObjectName("scriptPath")
-        self.path_label.setWordWrap(True)
-        left.addWidget(self.path_label)
-        left_widget.setMinimumWidth(205)
-        left_widget.setMaximumWidth(265)
-        body.addWidget(left_widget, 0)
+        # ---- 左侧：脚本库收拢栏
+        rail = QWidget(self)
+        rail.setFixedWidth(48)
+        rail_layout = QVBoxLayout(rail)
+        rail_layout.setContentsMargins(4, 4, 4, 4)
+        rail_layout.setSpacing(6)
+        self.library_toggle = QToolButton(rail)
+        self.library_toggle.setObjectName("libraryToggle")
+        self.library_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.library_toggle.setIconSize(QSize(18, 18))
+        self.library_toggle.setIcon(
+            _icon("library", master._pal.get("MUTED", "#6B7280"), 18))
+        self.library_toggle.setFixedSize(40, 54)
+        self.library_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.library_toggle.setToolTip("脚本库")
+        self.library_toggle.clicked.connect(self._toggle_library)
+        rail_layout.addWidget(self.library_toggle, 0,
+                              Qt.AlignmentFlag.AlignHCenter)
+        rail_layout.addStretch(1)
+        body.addWidget(rail, 0)
 
-        # ---- 右侧：编辑区
-        right = QVBoxLayout()
+        self.main_widget = QWidget(self)
+        right = QVBoxLayout(self.main_widget)
+        right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(6)
+        body.addWidget(self.main_widget, 1)
+        self.library_drawer: QFrame | None = None
+        self._library_open = False
 
         run_bar = QFrame(self)
         run_bar.setObjectName("runBar")
@@ -5165,21 +5508,20 @@ class ScriptDialog(_Dialog):
         self.jitter_edit.setFixedWidth(48)
         self.delay_edit = QLineEdit("5", self)
         self.delay_edit.setFixedWidth(48)
-        self.summary = QLabel("", self)
-        self.summary.setObjectName("scriptSummary")
+        self.save_btn = QPushButton("保存", self)
+        self.save_as_btn = QPushButton("另存为…", self)
+        for button in (self.save_btn, self.save_as_btn):
+            button.setObjectName("smallButton")
+        self.save_btn.clicked.connect(self.save)
+        self.save_as_btn.clicked.connect(self.save_as)
         options.addWidget(_dialog_text(self, "点击抖动(px)"))
         options.addWidget(self.jitter_edit)
         options.addWidget(_dialog_text(self, "随机延时±ms"))
         options.addWidget(self.delay_edit)
-        options.addSpacing(8)
-        options.addWidget(self.summary, 1)
+        options.addStretch(1)
+        options.addWidget(self.save_btn)
+        options.addWidget(self.save_as_btn)
         right.addLayout(options)
-
-        editor_body = QHBoxLayout()
-        editor_body.setContentsMargins(0, 0, 0, 0)
-        editor_body.setSpacing(10)
-        editor_left = QVBoxLayout()
-        editor_left.setSpacing(6)
 
         self.table_frame = QFrame(self)
         self.table_frame.setObjectName("tableFrame")
@@ -5196,9 +5538,10 @@ class ScriptDialog(_Dialog):
         self.table.reorder_requested.connect(self._reorder)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.setToolTip(
-            "拖拽行可调整顺序；Alt+↑/↓ 移动；Ctrl+D 复制；Delete 删除；"
+            "拖动左侧 # 列或类型列可调整顺序；Alt+↑/↓ 移动；"
+            "Ctrl+D 复制；Delete 删除；"
             "Ctrl+Z/Y 撤销/重做")
-        editor_left.addWidget(self.table_frame, 1)
+        right.addWidget(self.table_frame, 1)
 
         tools = QHBoxLayout()
         tools.setContentsMargins(0, 0, 0, 0)
@@ -5217,7 +5560,17 @@ class ScriptDialog(_Dialog):
         self.duplicate_btn.clicked.connect(self.duplicate)
         self.delete_step_btn.clicked.connect(self.delete)
         self.clear_btn.clicked.connect(self.clear)
-        for button in (self.move_up_btn, self.move_down_btn, self.duplicate_btn,
+        self.add_click_btn = QPushButton("＋ 点击", self)
+        self.add_key_btn = QPushButton("＋ 按键", self)
+        self.add_delay_btn = QPushButton("＋ 延时", self)
+        self.add_click_btn.setToolTip("在所选步骤后插入点击，默认使用捕获点")
+        self.add_key_btn.setToolTip("在所选步骤后插入按键")
+        self.add_delay_btn.setToolTip("在所选步骤后插入延时")
+        self.add_click_btn.clicked.connect(self.add_click)
+        self.add_key_btn.clicked.connect(self.add_key)
+        self.add_delay_btn.clicked.connect(self.add_delay)
+        for button in (self.add_click_btn, self.add_key_btn, self.add_delay_btn,
+                       self.move_up_btn, self.move_down_btn, self.duplicate_btn,
                        self.delete_step_btn, self.clear_btn):
             button.setObjectName(
                 "smallDanger" if button in (self.delete_step_btn, self.clear_btn)
@@ -5235,146 +5588,10 @@ class ScriptDialog(_Dialog):
             tools.addWidget(button)
         self._step_buttons = [self.move_up_btn, self.move_down_btn,
                               self.duplicate_btn, self.delete_step_btn]
-        editor_left.addLayout(tools)
+        right.addLayout(tools)
 
-        props_card, props_v = _group(self, "步骤属性")
-        props_card.setMinimumWidth(300)
-        props_card.setMaximumWidth(340)
-        self.props_stack = QStackedWidget(props_card)
-        self.props_stack.setObjectName("stepProps")
-        self.props_stack.setMinimumHeight(82)
-        empty_page = QWidget(self.props_stack)
-        empty_layout = QVBoxLayout(empty_page)
-        empty_layout.setContentsMargins(0, 0, 0, 0)
-        empty_layout.addWidget(_hint(
-            empty_page, "选中左侧的一个步骤后，可在这里修改坐标、按键、等待等参数。"))
-        self.props_stack.addWidget(empty_page)
-
-        click_page = QWidget(self.props_stack)
-        click_layout = QGridLayout(click_page)
-        click_layout.setContentsMargins(0, 0, 0, 0)
-        click_layout.setHorizontalSpacing(6)
-        click_layout.setVerticalSpacing(6)
-        self.prop_x = QLineEdit(click_page)
-        self.prop_x.setFixedWidth(56)
-        self.prop_y = QLineEdit(click_page)
-        self.prop_y.setFixedWidth(56)
-        self.prop_button = _ComboBox(click_page)
-        self.prop_button.addItems(["左键", "右键", "中键"])
-        self.prop_button.setFixedWidth(86)
-        self.prop_click_wait = QLineEdit(click_page)
-        self.prop_click_wait.setFixedWidth(56)
-        click_layout.addWidget(_dialog_text(click_page, "X"), 0, 0)
-        click_layout.addWidget(self.prop_x, 0, 1)
-        click_layout.addWidget(_dialog_text(click_page, "Y"), 0, 2)
-        click_layout.addWidget(self.prop_y, 0, 3)
-        click_layout.addWidget(_dialog_text(click_page, "按键"), 1, 0)
-        click_layout.addWidget(self.prop_button, 1, 1)
-        click_layout.addWidget(_dialog_text(click_page, "等待(ms)"), 1, 2)
-        click_layout.addWidget(self.prop_click_wait, 1, 3)
-        self.props_stack.addWidget(click_page)
-
-        key_page = QWidget(self.props_stack)
-        key_layout = QGridLayout(key_page)
-        key_layout.setContentsMargins(0, 0, 0, 0)
-        key_layout.setHorizontalSpacing(6)
-        key_layout.setVerticalSpacing(6)
-        self.prop_key = _KeyPickerButton(key_page, vk=KEYS["F"])
-        self.prop_key.setFixedWidth(128)
-        self.prop_key_action = _ComboBox(key_page)
-        self.prop_key_action.addItems(["按下", "抬起"])
-        self.prop_key_action.setFixedWidth(76)
-        self.prop_key_wait = QLineEdit(key_page)
-        self.prop_key_wait.setFixedWidth(56)
-        key_layout.addWidget(_dialog_text(key_page, "按键"), 0, 0)
-        key_layout.addWidget(self.prop_key, 0, 1, 1, 3)
-        key_layout.addWidget(_dialog_text(key_page, "动作"), 1, 0)
-        key_layout.addWidget(self.prop_key_action, 1, 1)
-        key_layout.addWidget(_dialog_text(key_page, "等待(ms)"), 1, 2)
-        key_layout.addWidget(self.prop_key_wait, 1, 3)
-        self.props_stack.addWidget(key_page)
-
-        delay_page = QWidget(self.props_stack)
-        delay_layout = QGridLayout(delay_page)
-        delay_layout.setContentsMargins(0, 0, 0, 0)
-        delay_layout.setHorizontalSpacing(6)
-        delay_layout.setVerticalSpacing(6)
-        self.prop_delay_ms = QLineEdit(delay_page)
-        self.prop_delay_ms.setFixedWidth(72)
-        delay_layout.addWidget(_dialog_text(delay_page, "延时(ms)"), 0, 0)
-        delay_layout.addWidget(self.prop_delay_ms, 0, 1)
-        self.props_stack.addWidget(delay_page)
-        props_v.addWidget(self.props_stack)
-        self.prop_error = QLabel("", props_card)
-        self.prop_error.setObjectName("propError")
-        self.prop_error.setWordWrap(True)
-        self.prop_error.setMinimumHeight(14)
-        props_v.addWidget(self.prop_error)
-        props_col = QVBoxLayout()
-        props_col.setContentsMargins(0, 0, 0, 0)
-        props_col.setSpacing(0)
-        props_col.addWidget(props_card)
-        props_col.addStretch(1)
-
-        # ---- 添加步骤
-        add_card, add_v = _group(self, "添加步骤")
-        x0, y0 = master._default_click_point(sub)
-        click_row = QHBoxLayout()
-        click_row.setContentsMargins(0, 0, 0, 0)
-        click_row.setSpacing(6)
-        self.x_edit = QLineEdit(str(x0), add_card)
-        self.x_edit.setFixedWidth(56)
-        self.y_edit = QLineEdit(str(y0), add_card)
-        self.y_edit.setFixedWidth(56)
-        self.button_box = _ComboBox(add_card)
-        self.button_box.addItems(["左键", "右键", "中键"])
-        self.button_box.setFixedWidth(88)
-        add_click = QPushButton("添加点击", add_card)
-        add_click.setObjectName("smallButton")
-        add_click.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
-        add_click.clicked.connect(self.add_click)
-        for widget in (_dialog_text(add_card, "X"), self.x_edit,
-                       _dialog_text(add_card, "Y"), self.y_edit,
-                       _dialog_text(add_card, "按键"), self.button_box, add_click):
-            click_row.addWidget(widget)
-        click_row.addStretch(1)
-        add_v.addLayout(click_row)
-
-        key_row = QHBoxLayout()
-        key_row.setContentsMargins(0, 0, 0, 0)
-        key_row.setSpacing(6)
-        self.key_box = _KeyPickerButton(add_card, vk=KEYS["F"])
-        self.key_box.setFixedWidth(124)
-        self.key_action_box = _ComboBox(add_card)
-        self.key_action_box.addItems(["按下", "抬起"])
-        self.key_action_box.setFixedWidth(88)
-        add_key = QPushButton("添加按键", add_card)
-        add_key.setObjectName("smallButton")
-        add_key.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
-        add_key.clicked.connect(self.add_key)
-        for widget in (_dialog_text(add_card, "按键"), self.key_box,
-                       _dialog_text(add_card, "动作"), self.key_action_box, add_key):
-            key_row.addWidget(widget)
-        key_row.addStretch(1)
-        add_v.addLayout(key_row)
-
-        delay_row = QHBoxLayout()
-        delay_row.setContentsMargins(0, 0, 0, 0)
-        delay_row.setSpacing(6)
-        self.delay_ms_edit = QLineEdit("500", add_card)
-        self.delay_ms_edit.setFixedWidth(64)
-        add_delay = QPushButton("添加延时", add_card)
-        add_delay.setObjectName("smallButton")
-        add_delay.setToolTip("插入到所选步骤之后；没有选中时追加到末尾")
-        add_delay.clicked.connect(self.add_delay)
-        for widget in (_dialog_text(add_card, "延时(ms)"), self.delay_ms_edit, add_delay):
-            delay_row.addWidget(widget)
-        delay_row.addStretch(1)
-        add_v.addLayout(delay_row)
-        editor_left.addWidget(add_card)
-        editor_body.addLayout(editor_left, 1)
-        editor_body.addLayout(props_col, 0)
-        right.addLayout(editor_body, 1)
+        self.preview = _ScriptPreview(self)
+        right.addWidget(self.preview, 0)
 
         # ---- 底部
         bottom = QHBoxLayout()
@@ -5388,18 +5605,70 @@ class ScriptDialog(_Dialog):
         close_button.clicked.connect(self.reject)
         bottom.addWidget(close_button)
         right.addLayout(bottom)
-        body.addLayout(right, 1)
         outer.addLayout(body)
+
+        # ---- 脚本库抽屉（覆盖在主编辑区左侧，默认收起）
+        self.library_drawer = QFrame(self.main_widget)
+        self.library_drawer.setObjectName("scriptLibraryDrawer")
+        self.library_drawer.hide()
+        shadow = QGraphicsDropShadowEffect(self.library_drawer)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(4, 6)
+        shadow.setColor(QColor(0, 0, 0, 80))
+        self.library_drawer.setGraphicsEffect(shadow)
+        drawer = QVBoxLayout(self.library_drawer)
+        drawer.setContentsMargins(12, 10, 12, 10)
+        drawer.setSpacing(6)
+        drawer_head = QHBoxLayout()
+        drawer_head.setContentsMargins(0, 0, 0, 0)
+        drawer_head.setSpacing(6)
+        drawer_title = QLabel("脚本库", self.library_drawer)
+        drawer_title.setObjectName("previewTitle")
+        self.library_close = QPushButton("×", self.library_drawer)
+        self.library_close.setObjectName("smallButton")
+        self.library_close.setFixedSize(26, 26)
+        self.library_close.clicked.connect(self._close_library)
+        drawer_head.addWidget(drawer_title)
+        drawer_head.addStretch(1)
+        drawer_head.addWidget(self.library_close)
+        drawer.addLayout(drawer_head)
+        self.search_edit = QLineEdit(self.library_drawer)
+        self.search_edit.setPlaceholderText("搜索脚本…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(self._filter_library)
+        drawer.addWidget(self.search_edit)
+        self.script_list = QListWidget(self.library_drawer)
+        self.script_list.setObjectName("scriptLibrary")
+        self.script_list.itemClicked.connect(self._on_library_clicked)
+        self.script_list.itemActivated.connect(self._on_library_clicked)
+        drawer.addWidget(self.script_list, 1)
+        lib_buttons = QGridLayout()
+        lib_buttons.setContentsMargins(0, 0, 0, 0)
+        lib_buttons.setHorizontalSpacing(5)
+        lib_buttons.setVerticalSpacing(5)
+        self.new_btn = QPushButton("新建", self.library_drawer)
+        self.open_btn = QPushButton("打开…", self.library_drawer)
+        self.delete_btn = QPushButton("删除", self.library_drawer)
+        for button in (self.new_btn, self.open_btn, self.delete_btn):
+            button.setObjectName("smallButton")
+        self.delete_btn.setObjectName("smallDanger")
+        self.new_btn.clicked.connect(self.new_script)
+        self.open_btn.clicked.connect(self.load)
+        self.delete_btn.clicked.connect(self.delete_script)
+        lib_buttons.addWidget(self.new_btn, 0, 0)
+        lib_buttons.addWidget(self.open_btn, 0, 1)
+        lib_buttons.addWidget(self.delete_btn, 1, 0, 1, 2)
+        drawer.addLayout(lib_buttons)
+        self.path_label = QLabel("尚未保存", self.library_drawer)
+        self.path_label.setObjectName("scriptPath")
+        self.path_label.setWordWrap(True)
+        drawer.addWidget(self.path_label)
+        self.main_widget.installEventFilter(self)
 
         # ---- 信号
         self.jitter_edit.textChanged.connect(self._global_changed)
         self.delay_edit.textChanged.connect(self._global_changed)
         self.once_box.toggled.connect(self._global_changed)
-        for edit in (self.prop_x, self.prop_y, self.prop_click_wait,
-                     self.prop_key_wait, self.prop_delay_ms):
-            edit.editingFinished.connect(self._prop_changed)
-        for combo in (self.prop_button, self.prop_key, self.prop_key_action):
-            combo.currentTextChanged.connect(self._prop_changed)
 
         self._shortcuts = []
         for sequence, slot in (
@@ -5449,7 +5718,11 @@ class ScriptDialog(_Dialog):
                 str(index), align=Qt.AlignmentFlag.AlignCenter))
             self.table.setItem(row, 1, self._item(
                 self._type_name(step), color=self._type_color(step)))
-            self.table.setItem(row, 2, self._item(self._describe(step)))
+            self.table.setItem(row, 2, self._item(""))
+            editor = _StepRowEditor(self, row, step)
+            editor.changed.connect(self._on_step_editor_changed)
+            editor.activated.connect(self._on_step_editor_activated)
+            self.table.setCellWidget(row, 2, editor)
         if self.steps and select is not None:
             select = max(0, min(select, len(self.steps) - 1))
             self.table.setCurrentCell(select, 0)
@@ -5459,25 +5732,9 @@ class ScriptDialog(_Dialog):
             self.table.clearSelection()
         self.table.blockSignals(False)
         self._update_controls()
-        self._sync_inspector()
-        self._update_summary()
+        self._update_preview()
         self._update_title()
         self._update_history_buttons()
-
-    def _refresh_row(self, index: int) -> None:
-        if not 0 <= index < self.table.rowCount() or index >= len(self.steps):
-            return
-        step = self.steps[index]
-        number = self.table.item(index, 0)
-        kind_item = self.table.item(index, 1)
-        desc = self.table.item(index, 2)
-        if number is not None:
-            number.setText(str(index + 1))
-        if kind_item is not None:
-            kind_item.setText(self._type_name(step))
-            kind_item.setForeground(QColor(self._type_color(step)))
-        if desc is not None:
-            desc.setText(self._describe(step))
 
     @staticmethod
     def _type_name(step: dict) -> str:
@@ -5492,20 +5749,6 @@ class ScriptDialog(_Dialog):
             "delay": palette.get("MUTED", "#6B7280"),
         }.get(step.get("t"), palette.get("MUTED", "#6B7280"))
 
-    def _describe(self, step: dict) -> str:
-        kind = step.get("t")
-        if kind == "click":
-            name = {"left": "左键", "right": "右键", "middle": "中键"}.get(
-                step.get("button"), "左键")
-            return (f"({step.get('x')}, {step.get('y')}) · {name} · "
-                    f"等待 {step.get('wait', 0)} ms")
-        if kind == "key":
-            action = "按下" if step.get("down") else "抬起"
-            return f"{self._key_name(step.get('vk'))} · {action} · 等待 {step.get('wait', 0)} ms"
-        if kind == "delay":
-            return f"{step.get('ms')} ms"
-        return json.dumps(step, ensure_ascii=False)
-
     @staticmethod
     def _key_name(vk) -> str:
         for name, value in KEYS.items():
@@ -5519,16 +5762,27 @@ class ScriptDialog(_Dialog):
             return None
         return row
 
-    def _xy(self):
-        try:
-            x, y = int(self.x_edit.text()), int(self.y_edit.text())
-        except ValueError:
-            show_error(self, "参数错误", "X / Y 必须是整数")
-            return None
-        if x < 0 or y < 0:
-            show_error(self, "参数错误", "X / Y 不能为负数")
-            return None
-        return x, y
+    def _select_row(self, row: int) -> None:
+        if not 0 <= row < len(self.steps):
+            return
+        if self.table.currentRow() != row:
+            self.table.blockSignals(True)
+            self.table.setCurrentCell(row, 0)
+            self.table.selectRow(row)
+            self.table.blockSignals(False)
+        self._update_controls()
+
+    def _on_step_editor_activated(self, row: int) -> None:
+        self._select_row(row)
+
+    def _on_step_editor_changed(self, row: int, step: dict) -> None:
+        if not 0 <= row < len(self.steps) or step == self.steps[row]:
+            return
+        self._push_steps_undo()
+        self.steps[row] = dict(step)
+        self._update_preview()
+        self._update_title()
+        self._update_history_buttons()
 
     def _insert_step(self, step: dict) -> None:
         index = self._selected()
@@ -5536,36 +5790,22 @@ class ScriptDialog(_Dialog):
         self._push_steps_undo()
         self.steps.insert(insert_at, step)
         self._refresh(select=insert_at)
+        editor = self.table.cellWidget(insert_at, 2)
+        if isinstance(editor, _StepRowEditor):
+            editor.focus_first()
 
     def add_click(self) -> None:
-        xy = self._xy()
-        if not xy:
-            return
-        button = {"左键": "left", "右键": "right", "中键": "middle"}.get(
-            self.button_box.currentText(), "left")
-        self._insert_step({"t": "click", "x": xy[0], "y": xy[1],
-                           "button": button, "wait": 150})
+        x, y = self.master._default_click_point(self.sub)
+        self._insert_step({"t": "click", "x": x, "y": y,
+                           "button": "left", "wait": 150})
 
     def add_key(self) -> None:
-        vk = self.key_box.current_vk()
-        if not 0 < vk < 256:
-            return
-        down = self.key_action_box.currentText() == "按下"
-        self._insert_step({"t": "key", "vk": vk, "down": down, "wait": 80})
+        self._insert_step({"t": "key", "vk": KEYS["F"], "down": True, "wait": 80})
 
     def add_delay(self) -> None:
-        try:
-            ms = int(self.delay_ms_edit.text())
-        except ValueError:
-            show_error(self, "参数错误", "延时必须是整数")
-            return
-        if ms < 0:
-            show_error(self, "参数错误", "延时不能为负数")
-            return
-        self._insert_step({"t": "delay", "ms": ms})
+        self._insert_step({"t": "delay", "ms": 500})
 
     def _on_selection_changed(self) -> None:
-        self._sync_inspector()
         self._update_controls()
 
     def _update_controls(self) -> None:
@@ -5606,109 +5846,6 @@ class ScriptDialog(_Dialog):
         self._update_run_controls()
 
     # -- 属性检查器 ---------------------------------------------------
-
-    def _clear_prop_errors(self) -> None:
-        for widget in (self.prop_x, self.prop_y, self.prop_click_wait,
-                       self.prop_key_wait, self.prop_delay_ms):
-            if bool(widget.property("invalid")):
-                widget.setProperty("invalid", False)
-                _repolish_tree(widget)
-        if hasattr(self, "prop_error"):
-            self.prop_error.setText("")
-
-    def _sync_inspector(self) -> None:
-        self._clear_prop_errors()
-        self._updating_props = True
-        try:
-            index = self._selected()
-            if index is None:
-                self.props_stack.setCurrentIndex(0)
-                return
-            step = self.steps[index]
-            kind = step.get("t")
-            if kind == "click":
-                self.prop_x.setText(str(step.get("x", 0)))
-                self.prop_y.setText(str(step.get("y", 0)))
-                self.prop_button.setCurrentText({
-                    "left": "左键", "right": "右键", "middle": "中键",
-                }.get(step.get("button"), "左键"))
-                self.prop_click_wait.setText(str(step.get("wait", 0)))
-                self.props_stack.setCurrentIndex(1)
-            elif kind == "key":
-                self.prop_key.set_vk(int(step.get("vk", 0)))
-                self.prop_key_action.setCurrentText(
-                    "按下" if step.get("down") else "抬起")
-                self.prop_key_wait.setText(str(step.get("wait", 0)))
-                self.props_stack.setCurrentIndex(2)
-            elif kind == "delay":
-                self.prop_delay_ms.setText(str(step.get("ms", 0)))
-                self.props_stack.setCurrentIndex(3)
-            else:
-                self.props_stack.setCurrentIndex(0)
-        finally:
-            self._updating_props = False
-
-    def _prop_changed(self, *_args) -> None:
-        if self._updating_props:
-            return
-        self._clear_prop_errors()
-        index = self._selected()
-        if index is None:
-            return
-        step = self.steps[index]
-        kind = step.get("t")
-        errors: list[str] = []
-
-        def read(widget: QLineEdit, name: str) -> int | None:
-            try:
-                value = int(widget.text())
-            except (TypeError, ValueError):
-                value = None
-            if value is None or value < 0:
-                widget.setProperty("invalid", True)
-                _repolish_tree(widget)
-                errors.append(f"{name}必须是非负整数")
-                return None
-            return value
-
-        if kind == "click":
-            x = read(self.prop_x, "X ")
-            y = read(self.prop_y, "Y ")
-            wait = read(self.prop_click_wait, "等待时间")
-            if errors:
-                self.prop_error.setText("；".join(errors))
-                return
-            new = {"t": "click", "x": x, "y": y,
-                   "button": {"左键": "left", "右键": "right", "中键": "middle"}.get(
-                       self.prop_button.currentText(), "left"),
-                   "wait": wait}
-        elif kind == "key":
-            vk = self.prop_key.current_vk()
-            wait = read(self.prop_key_wait, "等待时间")
-            if not 1 <= vk <= 254:
-                errors.append("按键无效")
-            if errors:
-                self.prop_error.setText("；".join(errors))
-                return
-            new = {"t": "key", "vk": vk,
-                   "down": self.prop_key_action.currentText() == "按下",
-                   "wait": wait}
-        elif kind == "delay":
-            ms = read(self.prop_delay_ms, "延时")
-            if errors:
-                self.prop_error.setText("；".join(errors))
-                return
-            new = {"t": "delay", "ms": ms}
-        else:
-            return
-        if new == step:
-            return
-        self._push_steps_undo()
-        self.steps[index] = new
-        self._refresh_row(index)
-        self._update_summary()
-        self._update_title()
-        self._update_history_buttons()
 
     # -- 撤销 / 重做 --------------------------------------------------
 
@@ -5821,24 +5958,51 @@ class ScriptDialog(_Dialog):
         except (TypeError, ValueError):
             delay = 0
         total_ms = 0.0
-        actions = 0
+        slots: list[dict] = []
         for step in self.steps:
             kind = step.get("t")
+            width = 0.0
+            title = "步骤"
+            detail = ""
             try:
                 if kind == "delay":
-                    total_ms += max(0, int(step.get("ms", 0)))
+                    ms = max(0, int(step.get("ms", 0)))
+                    width = float(ms)
+                    title = "延时"
+                    detail = f"{ms} ms"
+                elif kind == "click":
+                    wait = max(0, int(step.get("wait", 0)))
+                    width = wait + delay / 2.0
+                    button = {"left": "左键", "right": "右键", "middle": "中键"}.get(
+                        step.get("button"), "左键")
+                    title = f"点击 · {button}"
+                    detail = f"({step.get('x')}, {step.get('y')}) · 等待 {wait} ms"
+                elif kind == "key":
+                    wait = max(0, int(step.get("wait", 0)))
+                    width = wait + delay / 2.0
+                    title = f"按键 {self._key_name(step.get('vk'))}"
+                    action = "按下" if step.get("down") else "抬起"
+                    detail = f"{action} · 等待 {wait} ms"
                 else:
-                    actions += 1
-                    total_ms += max(0, int(step.get("wait", 0)))
+                    width = 0.0
+                    title = str(kind or "未知")
             except (TypeError, ValueError):
-                pass
-        total_ms += actions * (delay / 2.0)
+                width = 0.0
+            slots.append({
+                "kind": kind or "delay",
+                "title": title,
+                "detail": detail,
+                "start": total_ms,
+                "end": total_ms + width,
+            })
+            total_ms += width
         mode = "一次性" if self.once_box.isChecked() else "循环"
-        if not self.steps:
-            self.summary.setText(f"还没有步骤 · {mode}")
-        else:
-            self.summary.setText(
-                f"{len(self.steps)} 步 · 一轮约 {total_ms / 1000:.1f} 秒 · {mode}")
+        summary = (f"{len(self.steps)} 步 · 一轮约 {total_ms / 1000:.1f} 秒 · {mode}"
+                   if self.steps else f"还没有步骤 · {mode}")
+        self.preview.set_slots(slots, summary)
+
+    def _update_preview(self) -> None:
+        self._update_summary()
 
     def _update_title(self) -> None:
         name = self._script_path.stem if self._script_path else "未命名"
@@ -5850,6 +6014,77 @@ class ScriptDialog(_Dialog):
         else:
             self.path_label.setText("尚未保存")
             self.path_label.setToolTip("使用「保存」或「另存为…」写入脚本库/文件")
+
+    # -- 脚本库抽屉 ---------------------------------------------------
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self.main_widget and event.type() == QEvent.Type.Resize:
+            self._position_library_drawer()
+        if (self.library_drawer is not None
+                and self.library_drawer.isVisible()
+                and event.type() == QEvent.Type.MouseButtonPress):
+            try:
+                pos = event.globalPosition().toPoint()
+            except AttributeError:
+                pos = QPoint()
+            drawer_rect = QRect(
+                self.library_drawer.mapToGlobal(QPoint(0, 0)),
+                self.library_drawer.size())
+            rail_rect = QRect(
+                self.library_toggle.mapToGlobal(QPoint(0, 0)),
+                self.library_toggle.size())
+            if not drawer_rect.contains(pos) and not rail_rect.contains(pos):
+                self._close_library()
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if (event.key() == Qt.Key.Key_Escape and self.library_drawer is not None
+                and self.library_drawer.isVisible()):
+            self._close_library()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _position_library_drawer(self) -> None:
+        if self.library_drawer is None:
+            return
+        self.library_drawer.setGeometry(
+            0, 0, 264, max(1, self.main_widget.height()))
+
+    def _toggle_library(self) -> None:
+        if self.library_drawer is not None and self.library_drawer.isVisible():
+            self._close_library()
+        else:
+            self._open_library()
+
+    def _open_library(self) -> None:
+        if self.library_drawer is None:
+            return
+        self._refresh_library()
+        self._position_library_drawer()
+        self.library_drawer.show()
+        self.library_drawer.raise_()
+        self._library_open = True
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        if not bool(self.library_toggle.property("open")):
+            self.library_toggle.setProperty("open", True)
+            _repolish_tree(self.library_toggle)
+        self.search_edit.setFocus()
+
+    def _close_library(self) -> None:
+        if self.library_drawer is None:
+            return
+        self.library_drawer.hide()
+        self._library_open = False
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        if bool(self.library_toggle.property("open")):
+            self.library_toggle.setProperty("open", False)
+            _repolish_tree(self.library_toggle)
+        self.table.setFocus()
 
     # -- 脚本库 / 文件 -------------------------------------------------
 
@@ -5870,6 +6105,10 @@ class ScriptDialog(_Dialog):
         self.script_list.blockSignals(False)
         self._select_library_path(self._script_path)
         self._filter_library(self.search_edit.text())
+        count = self.script_list.count()
+        self.library_toggle.setText(str(count))
+        self.library_toggle.setToolTip(f"脚本库 · {count} 个脚本")
+        self.library_toggle.setAccessibleName(f"脚本库，{count} 个脚本")
 
     def _filter_library(self, text: str) -> None:
         query = text.strip().lower()
@@ -5898,11 +6137,13 @@ class ScriptDialog(_Dialog):
             return
         target = Path(path)
         if self._script_path is not None and target == self._script_path:
+            self._close_library()
             return
         if not self._confirm_discard():
             self._select_library_path(self._script_path)
             return
-        self._load_path(target)
+        if self._load_path(target):
+            self._close_library()
 
     def _confirm_discard(self) -> bool:
         if not self._dirty():
@@ -6294,6 +6535,11 @@ class ScriptDialog(_Dialog):
         self._alive = False
         self._gen += 1
         self._poll_timer.stop()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        if hasattr(self, "preview"):
+            self.preview.cleanup()
 
         def work():
             try:
