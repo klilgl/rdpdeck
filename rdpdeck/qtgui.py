@@ -238,12 +238,13 @@ QLabel#logo { background: $LOGO; border-radius: 10px; }
 QLabel#brandName { font-size: 16px; font-weight: 600; color: $TEXT; }
 QLabel#brandSub { font-size: 11.5px; color: $MUTED; }
 QLabel#sectionTitle { color: $MUTED; font-size: 11.5px; font-weight: 600; }
-QLabel#countBadge { background: $HOVER; color: $MUTED; border-radius: 999px; padding: 1px 7px; font-size: 11px; }
+QLabel#countBadge { background: $HOVER; color: $MUTED; border-radius: 8px; padding: 1px 7px; font-size: 11px; }
 QScrollArea#subScroll { background: transparent; border: none; }
 QWidget#subScrollInner { background: transparent; }
 
 /* 状态胶囊 */
-QFrame#pill { border-radius: 999px; }
+QFrame#pill { border-radius: 9px; }
+QFrame#pill[pillSize="lg"] { border-radius: 11px; }
 QFrame#pill[kind="run"] { background: $OK_SOFT; }
 QFrame#pill[kind="run"] QLabel#pillDot { background: $OK; }
 QFrame#pill[kind="run"] QLabel#pillText { color: $OK; }
@@ -442,7 +443,13 @@ QLabel#scriptStatus[tone="warn"] { color: $WARN; }
 QLabel#rowFieldLabel { color: $MUTED; font-size: 11px; }
 QLabel#rowError { color: $DANGER; font-size: 11px; }
 QLineEdit#rowEdit { padding: 4px 6px; border-radius: 7px; font-size: 12px; }
-QComboBox#rowCombo { padding: 4px 2px 4px 7px; font-size: 12px; min-height: 18px; }
+QComboBox#rowCombo { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 7px; padding: 4px 2px 4px 6px; font-size: 12px; min-height: 18px; }
+QComboBox#rowCombo:hover { border-color: $ACCENT_BORDER; }
+QComboBox#rowCombo:focus, QComboBox#rowCombo[open="true"] { border-color: $ACCENT; }
+QPushButton#keyPicker[row="true"] { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 7px; padding: 4px 6px; font-size: 12px; min-height: 18px; text-align: left; }
+QPushButton#keyPicker[row="true"]:hover { border-color: $ACCENT_BORDER; }
+QPushButton#keyPicker[row="true"]:pressed { background: $HOVER; }
+QPushButton#keyPicker[row="true"]:focus { border-color: $ACCENT; }
 QLabel#scriptPath { color: $MUTED; font-size: 11.5px; }
 QToolButton#libraryToggle { background: transparent; color: $MUTED; border: 1px solid transparent; border-radius: 10px; padding: 4px 2px; font-size: 10.5px; font-weight: 600; }
 QToolButton#libraryToggle:hover { background: $HOVER; color: $TEXT; }
@@ -5142,6 +5149,7 @@ class _StepRowEditor(QWidget):
                 layout.addWidget(widget)
         elif self._kind == "key":
             self.key_button = _KeyPickerButton(self, vk=int(step.get("vk", 0)))
+            self.key_button.setProperty("row", True)
             self.key_button.setFixedWidth(128)
             self._activation_widgets.append(self.key_button)
             self.action_box = combo(["按下", "抬起"], 76)

@@ -265,6 +265,11 @@ def main() -> int:
 
     check(combo_text_fits(click_editor.button_box),
           "inline combo edit fields fit their text")
+    check(click_editor.x_edit.height() == click_editor.button_box.height()
+          == click_editor.wait_edit.height(),
+          "inline click controls share one visual height")
+    check("border-radius: 999px" not in qtgui.QSS_TEMPLATE.template,
+          "status pills use a radius Qt renders as rounded")
     check(editor.table.parentWidget() is editor.table_frame
           and editor.table.frameWidth() == 0,
           "step table is clipped by its rounded container")
@@ -324,6 +329,15 @@ def main() -> int:
     check(editor.preview._timer.isActive(),
           "simulated preview highlights steps without running the script")
     editor.preview.stop()
+    editor.add_key()
+    rqp._pump(40)
+    key_row = max(i for i, step in enumerate(editor.steps)
+                  if step["t"] == "key")
+    key_editor = editor.table.cellWidget(key_row, 2)
+    check(isinstance(key_editor, qtgui._StepRowEditor)
+          and key_editor.key_button.height() == key_editor.action_box.height()
+          == key_editor.wait_edit.height(),
+          "inline key controls share the same visual height")
     combo = qtgui._ComboBox(editor)
     combo.addItems(["左键", "右键", "中键"])
     combo.setFixedWidth(120)
