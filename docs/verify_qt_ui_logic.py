@@ -338,6 +338,23 @@ def main() -> int:
           and key_editor.key_button.height() == key_editor.action_box.height()
           == key_editor.wait_edit.height(),
           "inline key controls share the same visual height")
+    prompt = qtgui._MessageDialog(
+        editor, qtgui.QMessageBox.Icon.Question, "保存修改",
+        "「未命名脚本」有未保存的修改。",
+        [("保存", qtgui.QMessageBox.ButtonRole.AcceptRole),
+         ("不保存", qtgui.QMessageBox.ButtonRole.DestructiveRole),
+         ("取消", qtgui.QMessageBox.ButtonRole.RejectRole)],
+        default_index=0, escape_index=2)
+    prompt.show()
+    rqp._pump(40)
+    check(prompt.findChild(qtgui.QFrame, "messageCard") is not None
+          and [button.objectName() for button in prompt._buttons]
+          == ["btnPrimary", "btnDanger", "btnGhost"],
+          "save prompt uses the custom card dialog style")
+    prompt._buttons[1].click()
+    rqp._pump(20)
+    check(prompt.result_index == 1,
+          "custom prompt returns the selected action")
     drag_before = [dict(step) for step in editor.steps]
     editor._on_drag_started(0)
     check(editor.table.cellWidget(0, 2).graphicsEffect() is not None,

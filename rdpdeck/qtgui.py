@@ -13,7 +13,7 @@
   * ``self.after(ms, fn)`` → QTimer / QTimer.singleShot；
   * 后台线程结果仍走 ``_bg_results`` 队列，由 Qt 信号 ``bg_ready`` 唤醒主线程消费
     （工作线程绝不直接碰 Qt 控件）；
-  * ``messagebox`` → ``show_info/show_warning/show_error/ask_yes_no``（QMessageBox）；
+  * ``messagebox`` → ``show_info/show_warning/show_error/ask_yes_no``（自定义对话框）；
   * ``filedialog`` → QFileDialog；
   * 原生宿主子窗口挂到 stage 的 HWND：``int(self.stage.winId())``；
   * 屏幕坐标/尺寸一律用物理像素（Win32 的坐标系），Qt 布局用逻辑像素，
@@ -490,6 +490,13 @@ QMessageBox QPushButton { background: $CARD; color: $TEXT; border: 1px solid $BO
 QMessageBox QPushButton:hover { background: $HOVER; }
 QMessageBox QPushButton:default { background: $ACCENT; color: #FFFFFF; border-color: $ACCENT; }
 QMessageBox QPushButton:default:hover { background: $ACCENT_HOVER; }
+QFrame#messageCard { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
+QLabel#messageBadge { border-radius: 19px; }
+QLabel#messageBadge[kind="info"], QLabel#messageBadge[kind="question"] { background: $ACCENT_SOFT; }
+QLabel#messageBadge[kind="warning"] { background: $WARN_SOFT; }
+QLabel#messageBadge[kind="error"] { background: $DANGER_SOFT; }
+QLabel#messageTitle { color: $TEXT; font-size: 14px; font-weight: 600; }
+QLabel#messageText { color: $TEXT; font-size: 12.5px; }
 """
 )
 
@@ -574,6 +581,23 @@ def _paint_icon(painter: QPainter, name: str, color: str, size: float) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(col)
         painter.drawEllipse(QPointF(12, 7.6), 1.25, 1.25)
+    elif name == "warning":
+        path = QPainterPath()
+        path.moveTo(12, 3.5)
+        path.lineTo(21, 19.5)
+        path.lineTo(3, 19.5)
+        path.closeSubpath()
+        painter.drawPath(path)
+        painter.drawLine(QPointF(12, 9), QPointF(12, 14))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawEllipse(QPointF(12, 17), 1.1, 1.1)
+    elif name == "error":
+        painter.drawEllipse(QPointF(12, 12), 9, 9)
+        painter.drawLine(QPointF(12, 7), QPointF(12, 13))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(col)
+        painter.drawEllipse(QPointF(12, 16.4), 1.15, 1.15)
     elif name == "more":
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(col)
@@ -678,21 +702,10 @@ def _fit_window_size(widget: QWidget, width: int, height: int, *,
 def _ask(parent: QWidget | None, icon: QMessageBox.Icon, title: str, text: str,
          buttons: list[tuple[str, QMessageBox.ButtonRole]],
          default_index: int = 0, escape_index: int | None = None) -> int:
-    box = QMessageBox(parent)
-    box.setWindowTitle(title)
-    box.setText(text)
-    box.setIcon(icon)
-    created = [box.addButton(label, role) for label, role in buttons]
-    if 0 <= default_index < len(created):
-        box.setDefaultButton(created[default_index])
-    if escape_index is not None and 0 <= escape_index < len(created):
-        box.setEscapeButton(created[escape_index])
-    box.exec()
-    clicked = box.clickedButton()
-    for index, button in enumerate(created):
-        if button is clicked:
-            return index
-    return -1
+    dialog = _MessageDialog(parent, icon, title, text, buttons,
+                            default_index, escape_index)
+    dialog.exec()
+    return dialog.result_index
 
 
 def show_info(parent: QWidget | None, title: str, text: str) -> None:
@@ -4305,6 +4318,115 @@ class _Dialog(QDialog):
         self.setModal(True)
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
         self.setObjectName("dialog")
+
+
+class _MessageDialog(_Dialog):
+    """与主界面一致的确认/提示对话框，替代原生 QMessageBox。"""
+
+    def __init__(self, parent: QWidget | None, icon: QMessageBox.Icon,
+                 title: str, text: str,
+                 buttons: list[tuple[str, QMessageBox.ButtonRole]],
+                 default_index: int = 0,
+                 escape_index: int | None = None) -> None:
+        super().__init__(parent, title)
+        self._result_index = -1
+        self._escape_index = escape_index
+        self._buttons: list[QPushButton] = []
+        master = getattr(parent, "master", None)
+        palette = (getattr(parent, "_pal", None)
+                   or getattr(master, "_pal", None)
+                   or THEMES[DEFAULT_THEME])
+        if icon == QMessageBox.Icon.Warning:
+            kind, icon_name, role_color = "warning", "warning", "WARN"
+        elif icon == QMessageBox.Icon.Critical:
+            kind, icon_name, role_color = "error", "error", "DANGER"
+        elif icon == QMessageBox.Icon.Question:
+            kind, icon_name, role_color = "question", "help", "ACCENT"
+        else:
+            kind, icon_name, role_color = "info", "info", "ACCENT"
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+        card = QFrame(self)
+        card.setObjectName("messageCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 16, 18, 16)
+        card_layout.setSpacing(12)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(12)
+        badge = QLabel(card)
+        badge.setObjectName("messageBadge")
+        badge.setProperty("kind", kind)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setFixedSize(38, 38)
+        badge.setPixmap(_icon(icon_name, palette.get(role_color, "#3346A8"),
+                              20).pixmap(QSize(20, 20)))
+        top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(5)
+        heading = QLabel(title, card)
+        heading.setObjectName("messageTitle")
+        heading.setWordWrap(True)
+        body = QLabel(text, card)
+        body.setObjectName("messageText")
+        body.setWordWrap(True)
+        body.setTextFormat(Qt.TextFormat.PlainText)
+        body.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.setMaximumWidth(430)
+        text_col.addWidget(heading)
+        text_col.addWidget(body)
+        top.addLayout(text_col, 1)
+        card_layout.addLayout(top)
+        outer.addWidget(card)
+
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(0, 0, 0, 0)
+        button_row.setSpacing(8)
+        button_row.addStretch(1)
+        for index, (label, role) in enumerate(buttons):
+            button = QPushButton(label, self)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAutoDefault(False)
+            if role == QMessageBox.ButtonRole.DestructiveRole:
+                button.setObjectName("btnDanger")
+            elif role == QMessageBox.ButtonRole.RejectRole:
+                button.setObjectName("btnGhost")
+            elif index == default_index:
+                button.setObjectName("btnPrimary")
+            else:
+                button.setObjectName("btnGhost")
+            button.clicked.connect(
+                lambda checked=False, value=index: self._choose(value))
+            self._buttons.append(button)
+            button_row.addWidget(button)
+        outer.addLayout(button_row)
+        if 0 <= default_index < len(self._buttons):
+            self._buttons[default_index].setDefault(True)
+            self._buttons[default_index].setFocus()
+
+        self.setMinimumWidth(440)
+        self.adjustSize()
+        _fit_window_size(self, self.width(), self.height(),
+                         min_width=440, min_height=160)
+        _center_dialog(parent, self)
+
+    @property
+    def result_index(self) -> int:
+        return self._result_index
+
+    def _choose(self, index: int) -> None:
+        self._result_index = index
+        self.accept()
+
+    def reject(self) -> None:
+        if (self._escape_index is not None
+                and 0 <= self._escape_index < len(self._buttons)):
+            self._result_index = self._escape_index
+        super().reject()
 
 
 def _group(parent: QWidget, title: str) -> tuple[QFrame, QVBoxLayout]:
