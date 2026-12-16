@@ -504,6 +504,9 @@ QLabel#messageBadge[kind="warning"] { background: $WARN_SOFT; }
 QLabel#messageBadge[kind="error"] { background: $DANGER_SOFT; }
 QLabel#messageTitle { color: $TEXT; font-size: 14px; font-weight: 600; }
 QLabel#messageText { color: $TEXT; font-size: 12.5px; }
+QFrame#busyCard { background: $CARD; border: 1px solid $BORDER; border-radius: 12px; }
+QLabel#busyTitle { color: $TEXT; font-size: 14px; font-weight: 600; }
+QLabel#busyStep { color: $MUTED; font-size: 12.5px; }
 """
 )
 
@@ -1565,6 +1568,10 @@ class App(QMainWindow):
         self._init_hotkey_state()
 
         self._build()
+        self.log_dialog = _LogDialog(self)
+        self.log_text = self.log_dialog.log_text
+        self._busy_overlay = _BusyOverlay(self)
+        self._busy_active = False
         self._apply_theme()
         self._update_buttons()      # 初始按钮/空状态（未选子系统）
         self.bg_ready.connect(self._drain_bg)
@@ -1858,39 +1865,6 @@ class App(QMainWindow):
         }
         v.addWidget(chips)
 
-        # ---- 日志卡片
-        v.addSpacing(12)
-        log_card = QFrame(main)
-        log_card.setObjectName("logCard")
-        log_card.setFixedHeight(122)
-        lv = QVBoxLayout(log_card)
-        lv.setContentsMargins(12, 8, 12, 8)
-        lv.setSpacing(2)
-        log_head = QHBoxLayout()
-        log_head.setContentsMargins(0, 0, 0, 0)
-        log_head.setSpacing(0)
-        log_title = QLabel("日志", log_card)
-        log_title.setObjectName("logHead")
-        self._letter_spacing(log_title, 0.5)
-        log_right = QLabel("实时", log_card)
-        log_right.setObjectName("logHeadRight")
-        log_head.addWidget(log_title)
-        log_head.addStretch(1)
-        log_head.addWidget(log_right)
-        self.log_text = QTextEdit(log_card)
-        self.log_text.setObjectName("logText")
-        self.log_text.setReadOnly(True)
-        self.log_text.setFrameShape(QFrame.Shape.NoFrame)
-        self.log_text.setFont(_mono_font(11))
-        self.log_text.document().setDocumentMargin(0)
-        self.log_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.log_text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.log_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.log_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        lv.addLayout(log_head)
-        lv.addWidget(self.log_text, 1)
-        v.addWidget(log_card)
-
         # ---- 底部状态行（环境检测 + 操作状态；对应旧界面底部状态栏）
         v.addSpacing(6)
         foot = QWidget(main)
@@ -1902,9 +1876,15 @@ class App(QMainWindow):
         self.env_label = QLabel("", foot)
         self.env_label.setObjectName("envLabel")
         self.env_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.log_button = QPushButton("日志", main)
+        self.log_button.setObjectName("smallButton")
+        self.log_button.setToolTip("查看运行日志")
+        self.log_button.setAccessibleName("查看运行日志")
+        self.log_button.clicked.connect(self.show_log)
         fh.addWidget(self.status_label)
         fh.addStretch(1)
         fh.addWidget(self.env_label)
+        fh.addWidget(self.log_button)
         v.addWidget(foot)
         return main
 
@@ -2114,6 +2094,28 @@ class App(QMainWindow):
     def _clear_log_display(self) -> None:
         self._log_lines.clear()
         self.log_text.clear()
+
+    def show_log(self) -> None:
+        if not hasattr(self, "log_dialog"):
+            return
+        self.log_dialog.show()
+        self.log_dialog.raise_()
+        self.log_dialog.activateWindow()
+
+    def _progress_begin(self, title: str, step: str = "") -> None:
+        if not hasattr(self, "_busy_overlay"):
+            return
+        self._busy_active = True
+        self._busy_overlay.show_busy(title, step)
+
+    def _progress_step(self, step: str) -> None:
+        if getattr(self, "_busy_active", False):
+            self._busy_overlay.set_step(step)
+
+    def _progress_end(self) -> None:
+        self._busy_active = False
+        if hasattr(self, "_busy_overlay"):
+            self._busy_overlay.hide_busy()
 
     def _poll_log(self) -> None:
         try:
@@ -3463,10 +3465,12 @@ class App(QMainWindow):
             else:
                 ok, reason, need_reboot = result
             if not ok:
+                self._progress_end()
                 self._handle_preflight_failure(sub, reason, need_reboot)
                 self._update_buttons()
                 return
             self._waiting_recovery = False
+            self._progress_step("准备登录…")
             self._after_preflight(sub)
 
         self._run_bg(work, done)
@@ -3494,14 +3498,20 @@ class App(QMainWindow):
         self._update_buttons()
         current = self.selected()
         if current is None or current.id != sub.id:
+            self._progress_end()
+            self._set_status("登录已取消")
             self.log.info("所选子系统已变化，本次登录已取消")
             return
         if self._lifecycle_busy or self._connecting:
+            self._progress_end()
+            self._set_status("请稍候，当前操作尚未完成")
             self.log.warn("连接/拆除进行中，本次登录已取消")
             return
         self._recovery_tried = False   # 用户主动点登录，允许再试一次自愈
         wait = self._cooldown_left()
         if wait > 0:
+            self._progress_end()
+            self._set_status(f"连接冷却中，请 {wait:.0f} 秒后再试")
             self.log.warn(f"连接冷却中，请 {wait:.0f} 秒后再试")
             return
         if self.cfg.backend not in ("native", "freerdp"):
@@ -3519,6 +3529,7 @@ class App(QMainWindow):
             self.log.info(f"{sub.name} 已经登录，直接显示画面")
             if not self.embed_window(sub):
                 self.log.warn("画面窗口还没准备好，稍后再点一次「登录」或按 F9")
+            self._progress_end()
             return
         self._connecting = True
         self._lifecycle_busy = f"登录 {sub.name}"
@@ -3531,6 +3542,7 @@ class App(QMainWindow):
         def done(ok):
             self._connecting = False
             self._lifecycle_end()
+            self._progress_end()
             self._set_status("登录完成" if ok else "登录失败")
             self.refresh_list()
             current = self.selected()
@@ -3594,6 +3606,7 @@ class App(QMainWindow):
         if self._preflight_busy:
             self.log.info("正在检查服务端状态，请稍候…")
             return
+        self._progress_begin(f"正在登录 {sub.name}", "检查服务端状态…")
         # preflight 在后台线程执行（sc.exe/wevtutil 不阻塞界面），
         # 结果回来后由 _after_preflight 继续分发连接。
         self._preflight(sub)
@@ -3613,16 +3626,24 @@ class App(QMainWindow):
         live = self._sessions.get(sub.id)
         if live is not None and getattr(live, "hwnd", 0) and win32.is_window(live.hwnd):
             self.log.info(f"{sub.name} 的会话已在运行，切换到它")
+            self._progress_end()
+            self._set_status("已连接")
             self._show_session(sub)
             return
         wait = self._cooldown_left()
         if wait > 0:
+            self._progress_end()
+            self._set_status(f"连接冷却中，请 {wait:.0f} 秒后再试")
             self.log.warn(f"连接失败后冷却中，请 {wait:.0f} 秒后再试（别连续点）")
             return
 
         self._connecting = True
         self._lifecycle_busy = f"登录 {sub.name}"
         self.buttons["login"].setEnabled(False)
+        if not self._busy_active:
+            self._progress_begin(f"正在登录 {sub.name}", "清理残留会话…")
+        else:
+            self._progress_step("清理残留会话…")
         self._set_status(f"正在连接 {sub.user} …")
         self.log.info(f"准备原生宿主：{sub.user}")
 
@@ -3639,17 +3660,22 @@ class App(QMainWindow):
                 # prepare_connect 抛异常（_run_bg 已写日志）：收尾并释放生命周期锁
                 self._connecting = False
                 self._lifecycle_end()
+                self._progress_end()
+                self._set_status("登录失败")
                 self._update_buttons()
                 return
             current = self.selected()
             if current is None or current.id != sub.id:
                 self._connecting = False
                 self._lifecycle_end()
+                self._progress_end()
+                self._set_status("登录已取消")
                 self.log.info("所选子系统已变化，取消本次连接")
                 self._update_buttons()
                 return
             if cleaned:
                 self.log.ok(f"已清理 {cleaned} 个残留会话")
+            self._progress_step("启动远程桌面…")
             try:
                 number = int(sub.user) if core.is_subsystem_user(sub.user) else 1
                 server = (sub.host or "").strip() or f"127.0.0.{2 + (number % 200)}"
@@ -3675,6 +3701,8 @@ class App(QMainWindow):
             except Exception:  # noqa: BLE001
                 self._connecting = False
                 self._lifecycle_end()
+                self._progress_end()
+                self._set_status("登录失败")
                 self.log.error("启动原生宿主异常：\n" + traceback.format_exc())
                 self._update_buttons()
                 return
@@ -3689,12 +3717,14 @@ class App(QMainWindow):
                 self._connect_freerdp(sub)
                 return
 
+            self._progress_step("等待远程桌面画面…")
             def work():
                 return bk.wait_window(45)
 
             def done(hwnd):
                 self._connecting = False
                 self._lifecycle_end()
+                self._progress_end()
                 if hwnd:
                     self._recovery_tried = False
                     self._sessions[sub.id] = bk
@@ -3731,10 +3761,12 @@ class App(QMainWindow):
                         "服务端会话卡住了（激活超时 0x0002001C）。"
                         "每次失败都会留下一个查询中的会话，因此不再自动重试——请重启电脑后恢复。")
                     self._connect_cooldown_until = time.time() + 30
+                    self._set_status("连接失败：服务端会话卡住")
                     self._update_buttons()
                     return
 
                 self._connect_cooldown_until = time.time() + 15
+                self._set_status("连接失败")
                 self.log.warn(f"连接失败：{err}")
                 self._update_buttons()
 
@@ -3748,14 +3780,22 @@ class App(QMainWindow):
             return
         wait = self._cooldown_left()
         if wait > 0:
+            self._progress_end()
+            self._set_status(f"连接冷却中，请 {wait:.0f} 秒后再试")
             self.log.warn(f"连接冷却中，请 {wait:.0f} 秒后再试")
             return
         if self._backend is not None and win32.is_window(self._backend.hwnd):
             self.log.info("客户端已在运行，直接贴回画面区")
+            self._progress_end()
+            self._set_status("已连接")
             self.embed_window(sub)
             return
         self._connecting = True
         self.buttons["login"].setEnabled(False)
+        if not self._busy_active:
+            self._progress_begin(f"正在登录 {sub.name}", "启动 FreeRDP 客户端…")
+        else:
+            self._progress_step("启动 FreeRDP 客户端…")
         self._set_status(f"正在启动客户端 {sub.user} …")
 
         number = int(sub.user) if core.is_subsystem_user(sub.user) else 1
@@ -3776,6 +3816,7 @@ class App(QMainWindow):
 
         def done(bk):
             self._connecting = False
+            self._progress_end()
             if bk is None:
                 # 新界面不再使用 ActiveX / mstsc 后端：这里回退 activex 会被
                 # on_connect 强制改回 native，native 再回退 freerdp → 无限循环。
@@ -4040,6 +4081,7 @@ class App(QMainWindow):
                 return
             if not self._lifecycle_begin(f"退出 {sub.name}"):
                 return
+            self._progress_begin(f"正在退出 {sub.name}", "断开远程桌面…")
             # 先拆除画面/后端（主线程）；出错则释放生命周期锁
             try:
                 if self._embedded and self._backend_sub_id == sub.id:
@@ -4056,10 +4098,13 @@ class App(QMainWindow):
                     self._backend_sub_id = 0
             except Exception:
                 self._lifecycle_end()
+                self._progress_end()
                 raise
             if keep:
                 # 只断开连接，会话保留（程序继续跑），下次登录接回同一会话。
+                self._progress_end()
                 self._connect_cooldown_until = time.time() + 15
+                self._set_status("已断开（会话保留）")
                 self.log.info("会话保留中，建议等 15 秒再登录（服务端需要时间释放会话）")
                 self.log.ok(f"{sub.name}：已断开画面，会话保留（下次登录直接接回）")
                 self.refresh_list()
@@ -4068,6 +4113,7 @@ class App(QMainWindow):
 
             # 注销模式：完整门禁流程（后台）——注销→服务端完全释放→安全可用
             user, name = sub.user, sub.name
+            self._progress_step("注销会话并等待服务端释放…")
             self.log.info(f"{name}：启动完整注销流程（注销→服务端完全释放→安全可用）")
 
             def work():
@@ -4082,11 +4128,14 @@ class App(QMainWindow):
 
             def done(res):
                 self._lifecycle_end()
+                self._progress_end()
                 if res and res.get("ready"):
                     self._connect_cooldown_until = time.time() + 3
+                    self._set_status("已退出登录")
                     self.log.ok(f"{name}：注销流程完成，环境安全，可重新登录")
                 else:
                     self._connect_cooldown_until = time.time() + 30
+                    self._set_status("退出未完成，请稍后重试")
                     self.log.warn(f"{name}：注销流程未完成（服务端未完全释放），暂不建议登录")
                     self._start_recovery_waiter(sub)
                 self.refresh_list()
@@ -4105,17 +4154,21 @@ class App(QMainWindow):
 
         if not self._lifecycle_begin(f"退出 {sub.name}"):
             return
+        self._progress_begin(f"正在退出 {sub.name}", "注销会话…")
 
         def work():
             return launcher.logoff_session(sid)
 
         def done(ok):
             self._lifecycle_end()
+            self._progress_end()
             if ok:
+                self._set_status("已退出登录")
                 self.log.ok(f"已退出登录（会话 #{sid}）")
                 launcher.close_client(sub.user)
                 self.log.info("已关闭对应的远程桌面窗口")
             else:
+                self._set_status("退出登录失败")
                 self.log.error(f"退出登录失败（会话 #{sid}），可能需要管理员权限")
             self.refresh_list()
             self.refresh_preview()
@@ -4282,6 +4335,9 @@ class App(QMainWindow):
     def _on_close(self) -> None:
         """关闭前：先脱离画面（避免挂到正在销毁的窗口上），再**优雅停掉客户端**。"""
         self._waiting_recovery = False
+        self._progress_end()
+        if hasattr(self, "log_dialog"):
+            self.log_dialog.hide()
         self._stop_timers()
         if self._hotkey_tid:
             try:
@@ -4496,6 +4552,186 @@ def _dialog_text(parent: QWidget, text: str) -> QLabel:
     label = QLabel(text, parent)
     label.setObjectName("dialogText")
     return label
+
+
+class _BusySpinner(QWidget):
+    """无文本的旋转等待指示。"""
+
+    def __init__(self, parent: QWidget | None = None,
+                 host: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._host = host
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(36)
+        self._timer.timeout.connect(self._advance)
+        self.setFixedSize(40, 40)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + 30) % 360
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        palette = (getattr(self._host, "_pal", None)
+                   or THEMES[DEFAULT_THEME])
+        color = QColor(palette.get("ACCENT", "#3346A8"))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(self._angle)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(10):
+            shade = QColor(color)
+            shade.setAlpha(35 + index * 22)
+            painter.setBrush(shade)
+            angle = math.radians(index * 36)
+            painter.drawEllipse(
+                QPointF(math.cos(angle) * 12, math.sin(angle) * 12),
+                1.9, 1.9)
+        painter.end()
+
+
+class _BusyOverlay(QDialog):
+    """登录/注销期间覆盖主窗口的进度层。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(
+            parent,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setObjectName("busyOverlay")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addStretch(1)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
+        card = QFrame(self)
+        card.setObjectName("busyCard")
+        shadow = QGraphicsDropShadowEffect(card)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(0, 0, 0, 90))
+        card.setGraphicsEffect(shadow)
+        card.setMinimumWidth(320)
+        card.setMaximumWidth(420)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(28, 22, 28, 22)
+        card_layout.setSpacing(10)
+        self.spinner = _BusySpinner(card, parent)
+        self.title = QLabel("", card)
+        self.title.setObjectName("busyTitle")
+        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title.setWordWrap(True)
+        self.step = QLabel("", card)
+        self.step.setObjectName("busyStep")
+        self.step.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.step.setWordWrap(True)
+        card_layout.addWidget(self.spinner, 0, Qt.AlignmentFlag.AlignHCenter)
+        card_layout.addWidget(self.title)
+        card_layout.addWidget(self.step)
+        row.addWidget(card)
+        row.addStretch(1)
+        outer.addLayout(row)
+        outer.addStretch(1)
+
+    def _cover(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        origin = parent.mapToGlobal(QPoint(0, 0))
+        self.setGeometry(QRect(origin, parent.size()))
+
+    def show_busy(self, title: str, step: str = "") -> None:
+        self.title.setText(title)
+        self.step.setText(step)
+        self._cover()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def set_step(self, step: str) -> None:
+        self.step.setText(step)
+
+    def hide_busy(self) -> None:
+        self.hide()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._cover()
+        super().showEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(8, 12, 22, 112))
+        painter.end()
+
+    def reject(self) -> None:
+        # 进度层不由用户关闭，只由生命周期代码收尾。
+        pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        event.accept()
+
+
+class _LogDialog(_Dialog):
+    """按需打开的运行日志窗口。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent, "运行日志")
+        self.setModal(False)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+        outer.addWidget(_hint(
+            self, "登录、连接、脚本等后台操作的详细记录。只有排查问题时才需要查看。"))
+        card = QFrame(self)
+        card.setObjectName("logCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(12, 8, 12, 8)
+        card_layout.setSpacing(2)
+        self.log_text = QTextEdit(card)
+        self.log_text.setObjectName("logText")
+        self.log_text.setReadOnly(True)
+        self.log_text.setFrameShape(QFrame.Shape.NoFrame)
+        self.log_text.setFont(_mono_font(11))
+        self.log_text.document().setDocumentMargin(0)
+        self.log_text.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.log_text.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.log_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.log_text.setSizePolicy(QSizePolicy.Policy.Expanding,
+                                    QSizePolicy.Policy.Expanding)
+        card_layout.addWidget(self.log_text, 1)
+        outer.addWidget(card, 1)
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.addStretch(1)
+        close = QPushButton("关闭", self)
+        close.setObjectName("smallButton")
+        close.clicked.connect(self.hide)
+        footer.addWidget(close)
+        outer.addLayout(footer)
+        self.resize(760, 480)
+        _fit_window_size(self, 760, 480, min_width=520, min_height=320)
+        _center_dialog(parent, self)
 
 
 class SubsystemDialog(_Dialog):

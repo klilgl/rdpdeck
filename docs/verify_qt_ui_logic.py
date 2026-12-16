@@ -91,6 +91,14 @@ def main() -> int:
     rqp._pump(60)
     check(w.cfg.backend == "native", f"on_connect coerces backend -> {w.cfg.backend!r}")
     check(calls and calls[0] is sub, "on_connect dispatches to _connect_native")
+    check(w._busy_overlay.isVisible(),
+          "login progress overlay is shown while a login path is active")
+    check(w._busy_overlay.geometry().size() == w.size(),
+          "progress overlay covers the main window client area")
+    w._progress_end()
+    rqp._pump(20)
+    check(not w._busy_overlay.isVisible(),
+          "login progress overlay hides when the login path ends")
 
     # 6) HELP_TEXT 无旧选项
     help_text = qtgui.HELP_TEXT
@@ -422,6 +430,13 @@ def main() -> int:
     check(w._list_empty.isVisible() and not w.buttons["login"].isEnabled()
           and "还没有子系统" in w.workspace_title.text(),
           "main window shows an empty sidebar and disabled login without subsystems")
+    check(not w.log_dialog.isVisible(),
+          "run log is hidden by default")
+    w.show_log()
+    rqp._pump(30)
+    check(w.log_dialog.isVisible() and w.log_text.isVisible(),
+          "run log opens on demand from the footer")
+    w.log_dialog.hide()
 
     print("ALL CHECKS PASSED", flush=True)
     return 0
