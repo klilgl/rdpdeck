@@ -4978,6 +4978,9 @@ class _ScriptStepTable(QTableWidget):
     undo_requested = Signal()
     redo_requested = Signal()
     reorder_requested = Signal(int, int)
+    drag_started = Signal(int)
+    drag_moved = Signal(int, int)
+    drag_finished = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(0, 3, parent)
@@ -4999,7 +5002,7 @@ class _ScriptStepTable(QTableWidget):
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
-        self.setDropIndicatorShown(True)
+        self.setDropIndicatorShown(False)
         self.setDragDropOverwriteMode(False)
 
     def focusInEvent(self, event) -> None:  # noqa: N802
@@ -5065,32 +5068,41 @@ class _ScriptStepTable(QTableWidget):
             return
         drag = QDrag(self)
         drag.setMimeData(mime)
-        rect = self.visualRect(self.model().index(rows[0], 0))
-        for column in range(1, self.columnCount()):
-            rect = rect.united(self.visualRect(
-                self.model().index(rows[0], column)))
-        for row in rows[1:]:
-            for column in range(self.columnCount()):
-                rect = rect.united(self.visualRect(
-                    self.model().index(row, column)))
-        if rect.isValid():
-            pixmap = self.viewport().grab(rect)
-            if not pixmap.isNull():
-                drag.setPixmap(pixmap)
-                drag.setHotSpot(QPoint(12, rect.height() // 2))
-        drag.exec(Qt.DropAction.MoveAction, Qt.DropAction.MoveAction)
+        # 不显示跟随鼠标的整行截图；拖动预览只在步骤表内部完成。
+        blank = QPixmap(1, 1)
+        blank.fill(Qt.GlobalColor.transparent)
+        drag.setPixmap(blank)
+        drag.setHotSpot(QPoint(0, 0))
+        self.drag_started.emit(rows[0])
+        result = drag.exec(Qt.DropAction.MoveAction,
+                           Qt.DropAction.MoveAction)
+        self.drag_finished.emit(result == Qt.DropAction.MoveAction)
+
+    def _drop_target(self, event) -> int:
+        pos = event.position().toPoint()
+        target = self.rowAt(pos.y())
+        if target < 0:
+            target = max(0, self.rowCount() - 1) if pos.y() > 0 else 0
+        return target
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if event.source() is not self:
+            event.ignore()
+            return
+        rows = sorted({index.row() for index in self.selectedIndexes()})
+        if rows:
+            self.drag_moved.emit(rows[0], self._drop_target(event))
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
 
     def dropEvent(self, event) -> None:  # noqa: N802
         if event.source() is not self:
             event.ignore()
             return
-        pos = event.position().toPoint()
-        target = self.rowAt(pos.y())
-        if target < 0:
-            target = max(0, self.rowCount() - 1) if pos.y() > 0 else 0
         rows = sorted({index.row() for index in self.selectedIndexes()})
         if rows:
-            self.reorder_requested.emit(rows[0], target)
+            self.drag_moved.emit(rows[0], self._drop_target(event))
+        event.setDropAction(Qt.DropAction.MoveAction)
         event.accept()
 
 
@@ -5445,6 +5457,8 @@ class ScriptDialog(_Dialog):
         self._run_state = "idle"
         self._polling = False
         self._gen = 0
+        self._drag_original: list[dict] | None = None
+        self._drag_source = 0
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1000)
         self._poll_timer.timeout.connect(self._poll_tick)
@@ -5544,9 +5558,12 @@ class ScriptDialog(_Dialog):
         self.table.undo_requested.connect(self.undo)
         self.table.redo_requested.connect(self.redo)
         self.table.reorder_requested.connect(self._reorder)
+        self.table.drag_started.connect(self._on_drag_started)
+        self.table.drag_moved.connect(self._on_drag_moved)
+        self.table.drag_finished.connect(self._on_drag_finished)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.setToolTip(
-            "拖动左侧 # 列或类型列可调整顺序；Alt+↑/↓ 移动；"
+            "拖动 # 列、类型列或行空白处可在表内实时调整顺序；Alt+↑/↓ 移动；"
             "Ctrl+D 复制；Delete 删除；"
             "Ctrl+Z/Y 撤销/重做")
         right.addWidget(self.table_frame, 1)
@@ -5892,6 +5909,45 @@ class ScriptDialog(_Dialog):
         self.redo_btn.setEnabled(bool(self._redo_stack))
 
     # -- 步骤操作 -----------------------------------------------------
+
+    def _on_drag_started(self, row: int) -> None:
+        if not 0 <= row < len(self.steps):
+            self._drag_original = None
+            return
+        self._drag_original = [dict(step) for step in self.steps]
+        self._drag_source = row
+
+    def _on_drag_moved(self, source: int, target: int) -> None:
+        if self._drag_original is None:
+            return
+        if not (0 <= source < len(self.steps)
+                and 0 <= target < len(self.steps)):
+            return
+        if source == target:
+            return
+        step = self.steps.pop(source)
+        self.steps.insert(target, step)
+        self._refresh(select=target)
+
+    def _on_drag_finished(self, committed: bool) -> None:
+        if self._drag_original is None:
+            return
+        original = self._drag_original
+        source = self._drag_source
+        self._drag_original = None
+        if committed and self.steps != original:
+            snapshot = [dict(step) for step in original]
+            if not self._undo_stack or self._undo_stack[-1] != snapshot:
+                self._undo_stack.append(snapshot)
+                if len(self._undo_stack) > 100:
+                    del self._undo_stack[0]
+            self._redo_stack.clear()
+            self._update_history_buttons()
+            self._update_title()
+        elif not committed:
+            self.steps = [dict(step) for step in original]
+            self._refresh(select=source if 0 <= source < len(self.steps)
+                          else None)
 
     def _reorder(self, source: int, target: int) -> None:
         if source == target or not (0 <= source < len(self.steps)):

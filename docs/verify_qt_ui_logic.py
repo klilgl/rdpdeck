@@ -338,6 +338,26 @@ def main() -> int:
           and key_editor.key_button.height() == key_editor.action_box.height()
           == key_editor.wait_edit.height(),
           "inline key controls share the same visual height")
+    drag_before = [dict(step) for step in editor.steps]
+    editor._on_drag_started(0)
+    editor._on_drag_moved(0, len(editor.steps) - 1)
+    rqp._pump(20)
+    check(editor.steps[-1] == drag_before[0],
+          "drag preview reorders rows live inside the table")
+    editor._on_drag_finished(False)
+    rqp._pump(20)
+    check(editor.steps == drag_before,
+          "canceling a drag restores the original step order")
+    editor._on_drag_started(0)
+    editor._on_drag_moved(0, len(editor.steps) - 1)
+    rqp._pump(20)
+    editor._on_drag_finished(True)
+    check(editor.steps[-1] == drag_before[0],
+          "dropping commits the previewed order")
+    editor.undo()
+    rqp._pump(20)
+    check(editor.steps == drag_before,
+          "drag reorder can be undone as one operation")
     combo = qtgui._ComboBox(editor)
     combo.addItems(["左键", "右键", "中键"])
     combo.setFixedWidth(120)
