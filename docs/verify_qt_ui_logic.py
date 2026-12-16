@@ -340,14 +340,21 @@ def main() -> int:
           "inline key controls share the same visual height")
     drag_before = [dict(step) for step in editor.steps]
     editor._on_drag_started(0)
+    check(editor.table.cellWidget(0, 2).graphicsEffect() is not None,
+          "dragged row is dimmed while the preview is active")
     editor._on_drag_moved(0, len(editor.steps) - 1)
     rqp._pump(20)
     check(editor.steps[-1] == drag_before[0],
           "drag preview reorders rows live inside the table")
+    check(editor.table.cellWidget(len(editor.steps) - 1, 2).graphicsEffect()
+          is not None,
+          "dimmed highlight follows the moved row")
     editor._on_drag_finished(False)
     rqp._pump(20)
     check(editor.steps == drag_before,
           "canceling a drag restores the original step order")
+    check(editor.table.cellWidget(0, 2).graphicsEffect() is None,
+          "dimming is cleared after the drag ends")
     editor._on_drag_started(0)
     editor._on_drag_moved(0, len(editor.steps) - 1)
     rqp._pump(20)

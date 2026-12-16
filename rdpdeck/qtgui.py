@@ -76,6 +76,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -5459,6 +5460,7 @@ class ScriptDialog(_Dialog):
         self._gen = 0
         self._drag_original: list[dict] | None = None
         self._drag_source = 0
+        self._drag_visual_row: int | None = None
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1000)
         self._poll_timer.timeout.connect(self._poll_tick)
@@ -5916,6 +5918,42 @@ class ScriptDialog(_Dialog):
             return
         self._drag_original = [dict(step) for step in self.steps]
         self._drag_source = row
+        self._mark_drag_row(row)
+
+    def _clear_drag_visual(self) -> None:
+        row = self._drag_visual_row
+        self._drag_visual_row = None
+        if row is None or not 0 <= row < len(self.steps):
+            return
+        editor = self.table.cellWidget(row, 2)
+        if isinstance(editor, _StepRowEditor):
+            editor.setGraphicsEffect(None)
+        palette = getattr(self.master, "_pal", {}) or {}
+        for column in (0, 1):
+            item = self.table.item(row, column)
+            if item is None:
+                continue
+            if column == 0:
+                item.setForeground(QColor(palette.get("TEXT", "#161A24")))
+            else:
+                item.setForeground(QColor(self._type_color(self.steps[row])))
+
+    def _mark_drag_row(self, row: int) -> None:
+        self._clear_drag_visual()
+        if not 0 <= row < len(self.steps):
+            return
+        editor = self.table.cellWidget(row, 2)
+        if isinstance(editor, _StepRowEditor):
+            effect = QGraphicsOpacityEffect(editor)
+            effect.setOpacity(0.48)
+            editor.setGraphicsEffect(effect)
+        palette = getattr(self.master, "_pal", {}) or {}
+        muted = QColor(palette.get("MUTED", "#6B7280"))
+        for column in (0, 1):
+            item = self.table.item(row, column)
+            if item is not None:
+                item.setForeground(muted)
+        self._drag_visual_row = row
 
     def _on_drag_moved(self, source: int, target: int) -> None:
         if self._drag_original is None:
@@ -5925,13 +5963,16 @@ class ScriptDialog(_Dialog):
             return
         if source == target:
             return
+        self._clear_drag_visual()
         step = self.steps.pop(source)
         self.steps.insert(target, step)
         self._refresh(select=target)
+        self._mark_drag_row(target)
 
     def _on_drag_finished(self, committed: bool) -> None:
         if self._drag_original is None:
             return
+        self._clear_drag_visual()
         original = self._drag_original
         source = self._drag_source
         self._drag_original = None
