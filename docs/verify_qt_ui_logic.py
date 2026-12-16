@@ -210,6 +210,9 @@ def main() -> int:
     # 12) 脚本编辑器：选中后插入、属性检查器、撤销/重做、复制、排序、保存/读取
     editor = qtgui.ScriptDialog(w, sub, 3)
     rqp._pump(30)
+    check(editor.key_box.maxVisibleItems() == 8
+          and editor.prop_key.maxVisibleItems() == 8,
+          "key dropdown popup is limited to 8 visible rows")
     editor.x_edit.setText("11")
     editor.y_edit.setText("22")
     editor.add_click()

@@ -969,7 +969,9 @@ class _ComboBox(QComboBox):
         super().__init__(parent)
         self._arrow_color = THEMES[DEFAULT_THEME]["MUTED"]
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMaxVisibleItems(14)
+        # 按键列表有 60+ 项，14 项高的弹出菜单会盖住大半个界面；
+        # 统一控制弹出高度，超出的项用滚动选择（对鼠标键/分辨率下拉也无副作用）。
+        self.setMaxVisibleItems(8)
 
     def set_arrow_color(self, color: str) -> None:
         self._arrow_color = color
@@ -4731,6 +4733,7 @@ class ScriptDialog(_Dialog):
         self.prop_key = _ComboBox(key_page)
         self.prop_key.addItems(sorted(KEYS))
         self.prop_key.setFixedWidth(96)
+        self.prop_key.setToolTip("按键较多，下拉列表最多显示 8 行，可滚动查找")
         self.prop_key_action = _ComboBox(key_page)
         self.prop_key_action.addItems(["按下", "抬起"])
         self.prop_key_action.setFixedWidth(74)
@@ -4787,6 +4790,7 @@ class ScriptDialog(_Dialog):
         self.key_box.addItems(sorted(KEYS))
         self.key_box.setCurrentText("F")
         self.key_box.setFixedWidth(92)
+        self.key_box.setToolTip("按键较多，下拉列表最多显示 8 行，可滚动查找")
         self.key_action_box = _ComboBox(add_card)
         self.key_action_box.addItems(["按下", "抬起"])
         self.key_action_box.setFixedWidth(88)
