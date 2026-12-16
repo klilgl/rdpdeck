@@ -359,8 +359,9 @@ QComboBox:focus { border-color: $ACCENT; }
 QComboBox:disabled { color: $MUTED; background: $HOVER; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox::down-arrow { image: none; width: 0; height: 0; }
-QComboBox QAbstractItemView { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; padding: 4px; }
-QComboBox QAbstractItemView::item { padding: 4px 8px; min-height: 20px; }
+QComboBox QAbstractItemView { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 0; selection-background-color: $ACCENT_SOFT; selection-color: $TEXT; outline: 0; padding: 0; font-size: 12.5px; }
+QComboBox QAbstractItemView::item { padding: 5px 9px; min-height: 22px; }
+QComboBox QAbstractItemView::item:selected { background: $ACCENT_SOFT; color: $TEXT; }
 
 QCheckBox { color: $TEXT; font-size: 12.5px; spacing: 7px; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid $BORDER; border-radius: 4px; background: $CARD; }
@@ -375,6 +376,13 @@ QPushButton#smallButton { background: $CARD; color: $TEXT; border: 1px solid $BO
 QPushButton#smallButton:hover { background: $HOVER; }
 QPushButton#smallButton:disabled { color: $MUTED; }
 QPushButton#smallPrimary { background: $ACCENT; color: #FFFFFF; border: 1px solid $ACCENT; border-radius: 8px; padding: 5px 12px; font-size: 12px; font-weight: 600; }
+QPushButton#keyPicker { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 8px; padding: 5px 16px 5px 9px; font-size: 12.5px; min-height: 22px; text-align: left; }
+QPushButton#keyPicker:hover { border-color: $ACCENT_BORDER; }
+QPushButton#keyPicker:pressed { background: $HOVER; }
+QPushButton#keyButton { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 7px; padding: 4px 3px; font-size: 12px; }
+QPushButton#keyButton:hover { border-color: $ACCENT; background: $HOVER; }
+QPushButton#keyButton:pressed { background: $ACCENT_SOFT; }
+QPushButton#keyButton[selected="true"] { border: 1px solid $ACCENT; background: $ACCENT_SOFT; color: $ACCENT; font-weight: 600; }
 QPushButton#smallPrimary:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
 QPushButton#smallPrimary:disabled { background: $ACCENT_DISABLED; color: #FFFFFF; border-color: $ACCENT_DISABLED; }
 
@@ -1052,6 +1060,26 @@ KEYS.update({
     "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22,
     "Insert": 0x2D, "Delete": 0x2E,
 })
+_VK_NAMES = {value: name for name, value in KEYS.items()}
+
+
+def vk_name(vk: int) -> str:
+    try:
+        return _VK_NAMES.get(int(vk), f"VK({int(vk)})")
+    except (TypeError, ValueError):
+        return f"VK({vk})"
+
+
+def vk_from_name(text: str) -> int | None:
+    text = str(text or "").strip()
+    if text in KEYS:
+        return KEYS[text]
+    match = re.fullmatch(r"VK\((\d+)\)", text)
+    if match:
+        value = int(match.group(1))
+        if 1 <= value <= 254:
+            return value
+    return None
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -1076,7 +1104,11 @@ def parse_hotkey(text: str) -> tuple[int, int]:
         elif low in ("win", "windows"):
             mods |= MOD_WIN
         else:
-            vk = KEYS.get(part.upper(), KEYS.get(part, vk))
+            parsed = vk_from_name(part)
+            if parsed is not None:
+                vk = parsed
+            else:
+                vk = KEYS.get(part.upper(), vk)
     return mods, vk
 
 
@@ -4202,10 +4234,8 @@ class SettingsDialog(_Dialog):
             box.setChecked(bool(mods & mask))
             self.mods[name] = box
             mrow.addWidget(box)
-        self.key_box = _ComboBox(card)
-        self.key_box.addItems(sorted(KEYS))
-        self.key_box.setCurrentText(key_display(vk))
-        self.key_box.setFixedWidth(96)
+        self.key_box = _KeyPickerButton(card, vk=vk)
+        self.key_box.setFixedWidth(104)
         mrow.addWidget(self.key_box)
         mrow.addStretch(1)
         cv.addLayout(mrow)
@@ -4473,6 +4503,128 @@ class PasswordDialog(_Dialog):
         self.accept()
 
 
+class KeyPickerDialog(_Dialog):
+    """弹出式键盘布局选键面板（点击按键即选中）。"""
+
+    def __init__(self, parent: QWidget | None, current_vk: int = 0) -> None:
+        super().__init__(parent, "选择按键")
+        self.result_vk = 0
+        self._current_vk = int(current_vk or 0)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.addWidget(_dialog_text(self, "点击键盘布局上的按键"))
+        header.addStretch(1)
+        current = QLabel(f"当前：{vk_name(self._current_vk)}", self)
+        current.setObjectName("scriptSummary")
+        header.addWidget(current)
+        outer.addLayout(header)
+
+        keyboard = QWidget(self)
+        kb = QVBoxLayout(keyboard)
+        kb.setContentsMargins(0, 0, 0, 0)
+        kb.setSpacing(5)
+        rows = [
+            [("Esc", 46)] + [(f"F{i}", 40) for i in range(1, 13)],
+            [(str(i), 38) for i in range(1, 10)] + [("0", 38), ("Backspace", 74)],
+            [("Tab", 46)] + [(ch, 38) for ch in "QWERTYUIOP"],
+            [("Shift", 72)] + [(ch, 38) for ch in "ASDFGHJKL"] + [("Enter", 72)],
+            [("Shift", 72)] + [(ch, 38) for ch in "ZXCVBNM"] + [("Shift", 72)],
+            [("Ctrl", 52), ("Alt", 52), ("Space", 180), ("Insert", 56),
+             ("Delete", 56), ("Home", 56), ("End", 56)],
+            [("PageUp", 62), ("PageDown", 74), ("↑", 48), ("↓", 48),
+             ("←", 48), ("→", 48)],
+        ]
+        for row in rows:
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(5)
+            for label, width in row:
+                vk = KEYS[label]
+                button = QPushButton(label, keyboard)
+                button.setObjectName("keyButton")
+                button.setFixedSize(width, 34)
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
+                if vk == self._current_vk:
+                    button.setProperty("selected", True)
+                button.setToolTip(f"{label} · VK {vk}")
+                button.clicked.connect(
+                    lambda checked=False, value=vk: self._choose(value))
+                line.addWidget(button)
+            line.addStretch(1)
+            kb.addLayout(line)
+        outer.addWidget(keyboard)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.addWidget(_hint(self, "点击即选中并关闭；按 Esc 取消。"))
+        footer.addStretch(1)
+        cancel = QPushButton("取消", self)
+        cancel.setObjectName("smallButton")
+        cancel.clicked.connect(self.reject)
+        footer.addWidget(cancel)
+        outer.addLayout(footer)
+        self.setMinimumWidth(620)
+        self.adjustSize()
+        _center_dialog(parent, self)
+
+    def _choose(self, vk: int) -> None:
+        self.result_vk = int(vk)
+        self.accept()
+
+
+class _KeyPickerButton(QPushButton):
+    """显示当前按键；点击打开键盘布局选键面板。"""
+
+    currentTextChanged = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None, vk: int = 0x46) -> None:
+        super().__init__(parent)
+        try:
+            self._vk = int(vk) if 1 <= int(vk) <= 254 else 0x46
+        except (TypeError, ValueError):
+            self._vk = 0x46
+        self.setObjectName("keyPicker")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(self._pick)
+        self._refresh_text()
+
+    def _refresh_text(self) -> None:
+        self.setText(f"{vk_name(self._vk)}  ▾")
+        self.setToolTip("点击打开键盘布局选择按键")
+
+    def current_vk(self) -> int:
+        return self._vk
+
+    def currentText(self) -> str:  # noqa: N802（兼容 QComboBox 调用）
+        return vk_name(self._vk)
+
+    def set_vk(self, vk: int) -> None:
+        try:
+            value = int(vk)
+        except (TypeError, ValueError):
+            return
+        if value == self._vk:
+            self._refresh_text()
+            return
+        self._vk = value
+        self._refresh_text()
+        self.currentTextChanged.emit(self.currentText())
+
+    def setCurrentText(self, text: str) -> None:  # noqa: N802
+        vk = vk_from_name(text)
+        if vk is not None:
+            self.set_vk(vk)
+
+    def _pick(self) -> None:
+        dialog = KeyPickerDialog(self.window(), self._vk)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_vk:
+            self.set_vk(dialog.result_vk)
+
+
 class _ScriptStepTable(QTableWidget):
     """脚本步骤表：支持拖拽排序和表格内快捷键。"""
 
@@ -4730,10 +4882,8 @@ class ScriptDialog(_Dialog):
         key_layout = QHBoxLayout(key_page)
         key_layout.setContentsMargins(0, 0, 0, 0)
         key_layout.setSpacing(6)
-        self.prop_key = _ComboBox(key_page)
-        self.prop_key.addItems(sorted(KEYS))
-        self.prop_key.setFixedWidth(96)
-        self.prop_key.setToolTip("按键较多，下拉列表最多显示 8 行，可滚动查找")
+        self.prop_key = _KeyPickerButton(key_page, vk=KEYS["F"])
+        self.prop_key.setFixedWidth(112)
         self.prop_key_action = _ComboBox(key_page)
         self.prop_key_action.addItems(["按下", "抬起"])
         self.prop_key_action.setFixedWidth(74)
@@ -4786,11 +4936,8 @@ class ScriptDialog(_Dialog):
         key_row = QHBoxLayout()
         key_row.setContentsMargins(0, 0, 0, 0)
         key_row.setSpacing(6)
-        self.key_box = _ComboBox(add_card)
-        self.key_box.addItems(sorted(KEYS))
-        self.key_box.setCurrentText("F")
-        self.key_box.setFixedWidth(92)
-        self.key_box.setToolTip("按键较多，下拉列表最多显示 8 行，可滚动查找")
+        self.key_box = _KeyPickerButton(add_card, vk=KEYS["F"])
+        self.key_box.setFixedWidth(112)
         self.key_action_box = _ComboBox(add_card)
         self.key_action_box.addItems(["按下", "抬起"])
         self.key_action_box.setFixedWidth(88)
@@ -4997,8 +5144,8 @@ class ScriptDialog(_Dialog):
                            "button": button, "wait": 150})
 
     def add_key(self) -> None:
-        vk = KEYS.get(self.key_box.currentText())
-        if vk is None:
+        vk = self.key_box.current_vk()
+        if not 0 < vk < 256:
             return
         down = self.key_action_box.currentText() == "按下"
         self._insert_step({"t": "key", "vk": vk, "down": down, "wait": 80})
@@ -5044,10 +5191,7 @@ class ScriptDialog(_Dialog):
                 self.prop_click_wait.setText(str(step.get("wait", 0)))
                 self.props_stack.setCurrentIndex(1)
             elif kind == "key":
-                name = self._key_name(step.get("vk"))
-                if self.prop_key.findText(name) < 0:
-                    self.prop_key.addItem(name)
-                self.prop_key.setCurrentText(name)
+                self.prop_key.set_vk(int(step.get("vk", 0)))
                 self.prop_key_action.setCurrentText(
                     "按下" if step.get("down") else "抬起")
                 self.prop_key_wait.setText(str(step.get("wait", 0)))
@@ -5059,17 +5203,6 @@ class ScriptDialog(_Dialog):
                 self.props_stack.setCurrentIndex(0)
         finally:
             self._updating_props = False
-
-    def _vk_from_text(self, text: str):
-        text = text.strip()
-        if text in KEYS:
-            return KEYS[text]
-        match = re.fullmatch(r"VK\((\d+)\)", text)
-        if match:
-            vk = int(match.group(1))
-            if 1 <= vk <= 254:
-                return vk
-        return None
 
     def _prop_changed(self, *_args) -> None:
         if self._updating_props:
@@ -5091,8 +5224,8 @@ class ScriptDialog(_Dialog):
                            self.prop_button.currentText(), "left"),
                        "wait": wait}
             elif kind == "key":
-                vk = self._vk_from_text(self.prop_key.currentText())
-                if vk is None:
+                vk = self.prop_key.current_vk()
+                if not 1 <= vk <= 254:
                     raise ValueError
                 wait = int(self.prop_key_wait.text())
                 if wait < 0:

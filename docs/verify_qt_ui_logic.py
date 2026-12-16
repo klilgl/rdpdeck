@@ -138,6 +138,8 @@ def main() -> int:
     check(hasattr(dlg, "res_box"), "settings has resolution preset combobox")
     check(not hasattr(dlg, "w_edit") and not hasattr(dlg, "h_edit"),
           "settings has no custom width/height edits")
+    check(isinstance(dlg.key_box, qtgui._KeyPickerButton),
+          "settings hotkey uses the keyboard-layout key picker")
     check(dlg.res_box.count() == len(qtgui.RESOLUTION_PRESETS),
           f"preset count = {dlg.res_box.count()}")
     check(tuple(dlg.res_box.currentData()) == (1920, 1080),
@@ -210,9 +212,21 @@ def main() -> int:
     # 12) 脚本编辑器：选中后插入、属性检查器、撤销/重做、复制、排序、保存/读取
     editor = qtgui.ScriptDialog(w, sub, 3)
     rqp._pump(30)
-    check(editor.key_box.maxVisibleItems() == 8
-          and editor.prop_key.maxVisibleItems() == 8,
-          "key dropdown popup is limited to 8 visible rows")
+    check(isinstance(editor.key_box, qtgui._KeyPickerButton)
+          and isinstance(editor.prop_key, qtgui._KeyPickerButton),
+          "key selection uses the keyboard-layout picker")
+    check(editor.button_box.maxVisibleItems() == 8
+          and editor.key_action_box.maxVisibleItems() == 8,
+          "remaining action/button combos cap popup at 8 rows")
+    picker = qtgui.KeyPickerDialog(editor, qtgui.KEYS["F"])
+    picker_labels = {button.text() for button in picker.findChildren(qtgui.QPushButton)}
+    check(set(qtgui.KEYS) <= picker_labels,
+          "keyboard layout picker exposes every supported key")
+    page_down = next(button for button in picker.findChildren(qtgui.QPushButton)
+                     if button.text() == "PageDown")
+    page_down.click()
+    check(picker.result_vk == qtgui.KEYS["PageDown"],
+          "clicking a keyboard-layout key returns its VK")
     editor.x_edit.setText("11")
     editor.y_edit.setText("22")
     editor.add_click()
