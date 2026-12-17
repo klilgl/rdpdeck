@@ -39,6 +39,21 @@
 - 继续使用 2.0.x 的配置目录、子系统列表和脚本库。
 - 原生宿主与运行时依赖在本版本中没有变更。
 
+## 📦 包内容
+
+```
+RdpDeck/
+  RdpDeck.exe              主程序（已包含 PySide6 / Qt 6）
+  native/runtime/          FreeRDP、FFmpeg、OpenSSL、rdpdeck_host.dll 与 VC++ 运行时
+  docs/                    设计规范、架构说明与界面预览
+  patches/                 FreeRDP 修改补丁（Apache-2.0 合规）
+  README.md / INSTALL.md
+  LICENSE / LICENSE.LGPLv3 / NOTICES.md / COMPLIANCE.md
+  RELEASE-NOTES-v2.1.0.md
+```
+
+发布包解压后必须保留 `native/runtime/` 目录，不要只拷贝 `RdpDeck.exe`。
+
 ## ⚠️ 已知问题
 
 - 主界面「更多」菜单与子系统卡片右键菜单仍使用原生 `QMenu`，
@@ -47,6 +62,7 @@
 ## 📄 许可
 
 - 源码：**GNU GPLv3**（`LICENSE`）
+- Qt for Python（PySide6）/ Qt 6：**LGPLv3**，许可全文见 `LICENSE.LGPLv3`
 - 第三方运行时遵循各自许可，见 `NOTICES.md` 和 `COMPLIANCE.md`
 
 ## 💬 反馈 / 贡献

@@ -93,7 +93,9 @@ cmake --build native/build --config Release
 | `freerdp`（覆盖窗口） | ❌ | 需 `tools/freerdp/bin/sdl-freerdp.exe`，不在仓库 |
 | `activex` | ❌ | 需 `tools/RdpHost.exe`，不在仓库 |
 
-打包：`pyinstaller RdpDeck.spec`
+打包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-release.ps1`
+（会先运行验证，再构建 `dist\RdpDeck.exe`，在 `releases\` 下生成 zip，
+解包复核全部文件与运行时依赖并输出 SHA256；可用 `-SkipTests` / `-SkipBuild` 跳过对应步骤。）
 
 > 提权是硬要求：创建/注销会话、`schtasks`、`cmdkey`、RDPWrap 状态检查都要管理员权限。
 > 以普通权限启动时界面能打开，但登录会失败。
@@ -130,6 +132,7 @@ rdpdeck.agent / supervisor    代理宏 / 进程守护
 - 2.0.0 及更早的版本曾以 MIT 发布，已获得的副本仍可按 MIT 使用（不可撤回）；
   2.0.1 起适用 GPLv3。
 - 第三方组件许可：见 `NOTICES.md`（FreeRDP/FFmpeg/OpenSSL/Interception/RDPWrap 等）
+- Qt for Python / Qt 6 使用 LGPLv3，发布包随附 `LICENSE.LGPLv3`。
 - **不随包分发**微软二进制（termsrv.dll/更新包）。源码仓库不提交任何二进制；
   发布包随附的运行时 DLL 遵循各自许可，FFmpeg 为 GPLv3，详见 `NOTICES.md` 与
   `COMPLIANCE.md`（对应源码与书面要约）。
