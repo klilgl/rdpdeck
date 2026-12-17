@@ -425,6 +425,18 @@ def main() -> int:
     rqp._pump(40)
     check(popup.isVisible(), "popup can reopen after the click guard window")
     combo.hidePopup()
+
+    # 主界面常驻脚本栏：能看到脚本库，选择脚本，运行/停止控件随状态更新
+    bar = w.script_bar
+    bar.refresh_scripts()
+    rqp._pump(30)
+    check(bar.isVisible() and bar.title.text() == "脚本",
+          "main window has a permanent script bar")
+    check(bar.combo.count() >= 1 and bar.combo.currentText() == "editor-check",
+          "script bar lists the saved script library")
+    check(bar.start_button is not None and bar.stop_button is not None
+          and bar.edit_button is not None,
+          "script bar provides run, stop and edit controls")
     w._apply_rows([])
     rqp._pump(60)
     check(w._list_empty.isVisible() and not w.buttons["login"].isEnabled()

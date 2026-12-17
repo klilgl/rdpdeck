@@ -143,8 +143,8 @@ HELP_TEXT = """\
 · 连接、打开程序、退出登录都需要管理员权限（界面左侧会显示管理员徽标）。
 · 鼠标默认处于「释放」状态，按热键（默认 F9）或点工具栏「接管鼠标」后
   才能操作子系统画面；再按一次释放。
-· 接管鼠标时会记录子系统内的光标位置；之后打开「脚本」或「模拟点击」，
-  默认 X / Y 就是这个位置（没有记录时使用画面中心）。
+· 接管鼠标时会记录子系统内的光标位置；之后在脚本栏点「编辑…」或打开
+  「模拟点击」，默认 X / Y 就是这个位置（没有记录时使用画面中心）。
 """
 
 UI_THEMES = ("a", "c")
@@ -445,9 +445,12 @@ QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-b
 QTableCornerButton::section { background: $HOVER; border: none; }
 
 QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+QFrame#scriptBar { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
+QLabel#scriptBarTitle { color: $TEXT; font-size: 12.5px; font-weight: 600; }
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
 QLabel#scriptStatus[tone="warn"] { color: $WARN; }
+QLabel#scriptStatus[tone="danger"] { color: $DANGER; }
 QLabel#rowFieldLabel { color: $MUTED; font-size: 11px; }
 QLabel#rowError { color: $DANGER; font-size: 11px; }
 QLineEdit#rowEdit { padding: 4px 6px; border-radius: 7px; font-size: 12px; }
@@ -1810,7 +1813,7 @@ class App(QMainWindow):
         detail.clicked.connect(self.toggle_detail)
         more = self._button("", "moreButton", "more", "MUTED", 16)
         more.setFixedSize(36, 36)
-        more.setToolTip("更多操作：脚本 / 模拟点击 / 截图 / 改密码 / 删除")
+        more.setToolTip("更多操作：模拟点击 / 截图 / 改密码 / 删除")
         more.setAccessibleName("更多操作")
         more.clicked.connect(self._show_more_menu)
         for key, button in (("start", start), ("stop", stop),
@@ -1835,6 +1838,8 @@ class App(QMainWindow):
         bh.addWidget(capture)
         bh.addWidget(self._kbd_label)
         v.addWidget(bar)
+        self.script_bar = _ScriptBar(self)
+        v.addWidget(self.script_bar)
         v.addSpacing(12)
 
         # ---- 舞台（远程桌面画面）：按子系统分辨率比例居中，等比缩放不拉伸
@@ -2437,7 +2442,6 @@ class App(QMainWindow):
         action = menu.addAction(f"切换到 {depth} 位色深（需重新登录生效）")
         action.triggered.connect(self.toggle_color_depth)
         menu.addSeparator()
-        menu.addAction("脚本…").triggered.connect(self.on_script_tool)
         menu.addAction("模拟点击…").triggered.connect(self.on_click_tool)
         menu.addAction("截图").triggered.connect(self.on_capture)
         menu.addSeparator()
@@ -2454,7 +2458,6 @@ class App(QMainWindow):
             action.triggered.connect(handler)
             return action
 
-        add("脚本…", self.on_script_tool, sub is not None)
         add("模拟点击…", self.on_click_tool, sub is not None)
         add("截图", self.on_capture, sub is not None)
         menu.addSeparator()
@@ -2536,6 +2539,8 @@ class App(QMainWindow):
                 self.buttons[key].setEnabled(False)
             self._refresh_status_ui(None)
             self._refresh_capture_ui()
+            if hasattr(self, "script_bar"):
+                self.script_bar.sync()
             return
 
         row = self._rows.get(sub.id)
@@ -2572,6 +2577,8 @@ class App(QMainWindow):
         else:
             self.hint_text = f"{sub.name} 已登录 → 在桌面里手动打开游戏，内存上限会自动套上"
         self.top_pill.setToolTip(self.hint_text)
+        if hasattr(self, "script_bar"):
+            self.script_bar.sync()
 
     def _refresh_status_ui(self, sub=None, *, sid=None, pid=None, live=None,
                            backend_live: bool | None = None,
@@ -4230,7 +4237,7 @@ class App(QMainWindow):
         self._ensure_agent_async(sub)
         ClickDialog(self, sub, sid).exec()
 
-    def on_script_tool(self) -> None:
+    def open_script_editor(self, script_path=None) -> None:
         sub = self.selected()
         if not sub:
             show_info(self, "提示", "先在列表里选一个子系统")
@@ -4239,8 +4246,17 @@ class App(QMainWindow):
         if sid is None:
             show_info(self, "提示", "这个子系统还没有登录")
             return
+        if hasattr(self, "script_bar") and self.script_bar.is_active():
+            show_info(self, "提示", "脚本正在运行，请先停止后再编辑。")
+            return
         self._ensure_agent_async(sub)
-        ScriptDialog(self, sub, sid).exec()
+        ScriptDialog(self, sub, sid, script_path).exec()
+        if hasattr(self, "script_bar"):
+            self.script_bar.refresh_scripts()
+            self.script_bar.sync()
+
+    def on_script_tool(self) -> None:
+        self.open_script_editor()
 
     def show_help(self) -> None:
         HelpDialog(self, HELP_TEXT).exec()
@@ -4338,6 +4354,8 @@ class App(QMainWindow):
         self._progress_end()
         if hasattr(self, "log_dialog"):
             self.log_dialog.hide()
+        if hasattr(self, "script_bar"):
+            self.script_bar.shutdown()
         self._stop_timers()
         if self._hotkey_tid:
             try:
@@ -5837,7 +5855,8 @@ class _ScriptPreview(QFrame):
 class ScriptDialog(_Dialog):
     """脚本编辑器：脚本库抽屉 + 内联步骤表 + 时间线预览 + 播放控制。"""
 
-    def __init__(self, master: "App", sub: core.Subsystem, sid: int) -> None:
+    def __init__(self, master: "App", sub: core.Subsystem, sid: int,
+                 script_path: Path | str | None = None) -> None:
         super().__init__(master, f"脚本 · {sub.name}")
         self.master = master
         self.sub = sub
@@ -6118,6 +6137,10 @@ class ScriptDialog(_Dialog):
         self._saved_state = self._snapshot()
         self._refresh()
         self._update_history_buttons()
+        if script_path is not None:
+            path = Path(script_path)
+            if path.is_file():
+                self._load_path(path)
 
     # -- 表格 ---------------------------------------------------------
 
@@ -7059,6 +7082,511 @@ class ScriptDialog(_Dialog):
     def done(self, result: int) -> None:
         self._cleanup()
         super().done(result)
+
+
+class _ScriptBar(QFrame):
+    """主界面常驻脚本控制条：选择脚本、运行/停止、显示实时状态。"""
+
+    _STATE_PILLS = {
+        "idle": ("未运行", "idle"),
+        "starting": ("启动中…", "warn"),
+        "running": ("运行中", "run"),
+        "stopping": ("停止中…", "warn"),
+        "stopped": ("已停止", "idle"),
+        "finished": ("已结束", "run"),
+        "unknown": ("状态未知", "warn"),
+        "start_failed": ("启动失败", "danger"),
+        "stop_failed": ("停止失败", "danger"),
+    }
+
+    def __init__(self, master: "App") -> None:
+        super().__init__(master)
+        self.master = master
+        self.setObjectName("scriptBar")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._scripts_dir = core.data_dir() / "scripts"
+        self._sub_id: int | None = None
+        self._connected = False
+        self._paths: list[Path] = []
+        self._choices: dict[int, str] = {}
+        self._loading = False
+        self._gen = 0
+        self._polling = False
+        self._poll_failures = 0
+        self._starting = False
+        self._running = False
+        self._stopping = False
+        self._stop_failed = False
+        self._once = False
+        self._run_state = "idle"
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+        self.title = QLabel("脚本", self)
+        self.title.setObjectName("scriptBarTitle")
+        self.title.setToolTip("选择并运行已保存的脚本；编辑请点「编辑…」")
+        self.combo = _ComboBox(self)
+        self.combo.setMinimumWidth(190)
+        self.combo.setMaximumWidth(280)
+        self.combo.setToolTip("选择要运行的脚本")
+        self.combo.setAccessibleName("选择脚本")
+        self.edit_button = QPushButton("编辑…", self)
+        self.edit_button.setObjectName("smallButton")
+        self.edit_button.setToolTip("编辑所选脚本")
+        self.edit_button.setAccessibleName("编辑脚本")
+        self.edit_button.clicked.connect(self._edit)
+        self.state_pill = Pill("未运行", "idle", "lg", self)
+        self.status = QLabel("", self)
+        self.status.setObjectName("scriptStatus")
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                  QSizePolicy.Policy.Preferred)
+        self.status.setMinimumWidth(120)
+        self.start_button = QPushButton("运行", self)
+        self.start_button.setObjectName("runStart")
+        self.start_button.setToolTip("在当前子系统运行所选脚本")
+        self.start_button.setAccessibleName("运行脚本")
+        self.start_button.clicked.connect(self.start)
+        self.stop_button = QPushButton("停止", self)
+        self.stop_button.setObjectName("runStop")
+        self.stop_button.setToolTip("停止当前运行的脚本")
+        self.stop_button.setAccessibleName("停止脚本")
+        self.stop_button.clicked.connect(self.stop)
+
+        layout.addWidget(self.title)
+        layout.addWidget(self.combo)
+        layout.addWidget(self.edit_button)
+        layout.addStretch(1)
+        layout.addWidget(self.state_pill)
+        layout.addWidget(self.status, 1)
+        layout.addWidget(self.start_button)
+        layout.addWidget(self.stop_button)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(1500)
+        self._poll_timer.timeout.connect(self._poll_tick)
+        self.combo.currentIndexChanged.connect(self._on_script_changed)
+        self.refresh_scripts()
+        self.sync()
+
+    # ---------------------------------------------------------------- 主界面同步
+    def sync(self) -> None:
+        sub = self.master.selected()
+        sid = self.master._session(sub) if sub is not None else None
+        new_id = sub.id if sub is not None else None
+        connected = sid is not None
+        if new_id != self._sub_id:
+            self._sub_id = new_id
+            self._connected = connected
+            self._reset_run_state()
+            self.refresh_scripts()
+        elif connected != self._connected:
+            self._connected = connected
+            if not connected:
+                self._poll_timer.stop()
+                self._reset_run_state()
+        if not connected:
+            self._poll_timer.stop()
+        self._sync_poll_timer()
+        self._update_controls()
+
+    def is_active(self) -> bool:
+        return bool(self._starting or self._running or self._stopping)
+
+    def selected_path(self) -> Path | None:
+        value = self.combo.currentData()
+        if not value:
+            return None
+        path = Path(str(value))
+        return path if path.is_file() else None
+
+    def _reset_run_state(self) -> None:
+        self._gen += 1
+        self._poll_failures = 0
+        self._starting = False
+        self._running = False
+        self._stopping = False
+        self._stop_failed = False
+        self._once = False
+        self._run_state = "idle"
+
+    def _sync_poll_timer(self) -> None:
+        should_poll = (self._connected and bool(self._paths)
+                       and not getattr(self.master, "_preview", False))
+        if should_poll:
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+                self._poll_tick()
+        else:
+            self._poll_timer.stop()
+
+    # ---------------------------------------------------------------- 脚本库
+    def refresh_scripts(self) -> None:
+        try:
+            self._scripts_dir.mkdir(parents=True, exist_ok=True)
+            files = sorted(self._scripts_dir.glob("*.json"),
+                           key=lambda p: p.stem.casefold())
+        except OSError:
+            files = []
+        current = self.combo.currentData()
+        self._paths = files
+        self._loading = True
+        self.combo.blockSignals(True)
+        try:
+            self.combo.clear()
+            if files:
+                for path in files:
+                    self.combo.addItem(path.stem)
+                    index = self.combo.count() - 1
+                    self.combo.setItemData(index, str(path),
+                                           Qt.ItemDataRole.UserRole)
+                    self.combo.setItemData(index, str(path),
+                                           Qt.ItemDataRole.ToolTipRole)
+                choices = [str(path) for path in files]
+                preferred = (self._choices.get(self._sub_id)
+                             if self._sub_id is not None else None)
+                target = preferred if preferred in choices else None
+                if target is None and current in choices:
+                    target = current
+                if target is None:
+                    target = choices[0]
+                self.combo.setCurrentIndex(choices.index(target))
+                if self._sub_id is not None:
+                    self._choices[self._sub_id] = target
+            else:
+                self.combo.addItem("还没有脚本", None)
+                self.combo.setCurrentIndex(0)
+        finally:
+            self.combo.blockSignals(False)
+            self._loading = False
+        self._sync_poll_timer()
+        self._update_controls()
+
+    def _on_script_changed(self, *args) -> None:
+        if self._loading:
+            return
+        path = self.selected_path()
+        if path is not None and self._sub_id is not None:
+            self._choices[self._sub_id] = str(path)
+        if not self.is_active():
+            self._run_state = "idle"
+            self._once = False
+        self._update_controls()
+
+    def _read_selected_script(self) -> dict | None:
+        path = self.selected_path()
+        if path is None:
+            show_error(self.master, "脚本读取失败", "当前没有可运行的脚本。")
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            show_error(self.master, "脚本读取失败",
+                       f"无法读取 {path.name}：{exc}")
+            return None
+        if not isinstance(payload, dict):
+            show_error(self.master, "脚本读取失败", "脚本文件格式不正确。")
+            return None
+        raw_steps = payload.get("steps", [])
+        if not isinstance(raw_steps, list):
+            show_error(self.master, "脚本读取失败", "脚本 steps 必须是数组。")
+            return None
+        steps, skipped = ScriptDialog._sanitize_steps(raw_steps)
+        if not steps:
+            show_error(self.master, "脚本读取失败",
+                       "这个脚本没有可运行步骤，请点「编辑…」添加步骤。")
+            return None
+        try:
+            jitter = max(0, int(payload.get("jitter", 0)))
+            delay = max(0, int(payload.get("delay", 5)))
+        except (TypeError, ValueError):
+            show_error(self.master, "脚本读取失败",
+                       "抖动/随机延时必须是整数。")
+            return None
+        if skipped:
+            self.master.log.warn(f"脚本 {path.name} 有 {skipped} 个无效步骤已忽略")
+        once = bool(payload.get("once", False))
+        return {
+            "cmd": "play", "steps": steps, "jitter": jitter,
+            "delay_min": 0, "delay_max": delay, "once": once,
+        }
+
+    # ---------------------------------------------------------------- 运行
+    def _preview_blocked(self) -> bool:
+        if getattr(self.master, "_preview", False):
+            show_info(self.master, "预览模式",
+                      "这是只读预览，不会运行或编辑脚本。")
+            return True
+        return False
+
+    def _edit(self) -> None:
+        if self._preview_blocked():
+            return
+        path = self.selected_path()
+        self.master.open_script_editor(path)
+
+    def start(self) -> None:
+        if self._preview_blocked():
+            return
+        if self._starting or self._running or self._stopping:
+            return
+        sub = self.master.selected()
+        if sub is None:
+            show_info(self.master, "提示", "先在列表里选一个子系统")
+            return
+        sid = self.master._session(sub)
+        if sid is None:
+            show_info(self.master, "提示", "这个子系统还没有登录")
+            return
+        payload = self._read_selected_script()
+        if payload is None:
+            return
+        self._gen += 1
+        gen = self._gen
+        self._starting = True
+        self._stop_failed = False
+        self._poll_failures = 0
+        self._once = bool(payload["once"])
+        self._set_status("正在启动脚本…", "")
+        self._set_run_state("starting")
+
+        def work():
+            return launcher.agent_request(sid, payload, timeout=10)
+
+        def done(reply):
+            self._starting = False
+            if (gen != self._gen or self._sub_id != sub.id
+                    or getattr(self.master, "_closing", False)):
+                if reply and reply.get("ok"):
+                    self.master._run_bg(
+                        lambda: launcher.agent_request(
+                            sid, {"cmd": "stop_play"}, timeout=3))
+                self._update_controls()
+                return
+            if not reply:
+                self._running = False
+                self._set_run_state("start_failed")
+                self._set_status("启动失败：会话内代理没有响应", "danger")
+                show_error(
+                    self.master, "启动失败",
+                    "会话内代理没有响应。\n\n"
+                    "刚登录时它需要几秒才起来；若一直如此，请重新登录该子系统后再试。")
+                return
+            if not reply.get("ok"):
+                self._running = False
+                self._set_run_state("start_failed")
+                self._set_status(f"启动失败：{reply}", "danger")
+                show_error(self.master, "启动失败", str(reply))
+                return
+            mouse = "Interception" if reply.get("mouse") else "SendInput"
+            keyboard = "Interception" if reply.get("keyboard") else "SendInput"
+            mode = "一次性" if payload["once"] else "循环"
+            self._running = True
+            self._stop_failed = False
+            self._set_run_state("running")
+            self._set_status(f"运行中（{mode} · 鼠标 {mouse} / 键盘 {keyboard}）",
+                             "ok")
+            self.master.log.ok(
+                f"脚本开始（{mode}）：{len(payload['steps'])} 步，"
+                f"鼠标 {mouse}，键盘 {keyboard}")
+            if mouse == "SendInput":
+                self.master.log.warn(
+                    "Interception 不可用，点击会退回 SendInput：普通窗口有效，"
+                    "使用原始输入的游戏可能忽略。")
+
+        self.master._run_bg(work, done)
+        self._update_controls()
+
+    def stop(self) -> None:
+        if self._preview_blocked():
+            return
+        if self._stopping or not (self._starting or self._running):
+            return
+        sub = self.master.selected()
+        if sub is None:
+            return
+        sid = self.master._session(sub)
+        if sid is None:
+            self._poll_timer.stop()
+            self._reset_run_state()
+            self._set_status("未登录", "")
+            self._update_controls()
+            return
+        self._poll_timer.stop()
+        self._gen += 1
+        gen = self._gen
+        self._stopping = True
+        self._stop_failed = False
+        self._poll_failures = 0
+        self._set_status("正在停止脚本…", "")
+        self._set_run_state("stopping")
+
+        def work():
+            return launcher.agent_request(sid, {"cmd": "stop_play"}, timeout=5)
+
+        def done(reply):
+            self._stopping = False
+            if (gen != self._gen or self._sub_id != sub.id
+                    or getattr(self.master, "_closing", False)):
+                self._update_controls()
+                return
+            if reply and reply.get("ok"):
+                self._running = False
+                self._stop_failed = False
+                self._set_run_state("stopped")
+                self._set_status("已停止", "ok")
+            else:
+                self._running = True
+                self._stop_failed = True
+                self._set_run_state("stop_failed")
+                self._set_status(
+                    "停止失败：脚本可能仍在运行，可再次点击停止", "danger")
+            self._sync_poll_timer()
+            self._update_controls()
+
+        self.master._run_bg(work, done)
+        self._update_controls()
+
+    def _poll_tick(self) -> None:
+        if (getattr(self.master, "_preview", False) or self._polling
+                or not self._connected or self._starting or self._stopping):
+            return
+        sub = self.master.selected()
+        if sub is None or self._sub_id != sub.id:
+            return
+        sid = self.master._session(sub)
+        if sid is None:
+            return
+        self._polling = True
+        gen = self._gen
+        self.master._run_bg(
+            lambda: launcher.agent_request(sid, {"cmd": "play_status"}, timeout=2),
+            lambda reply: self._show_status(reply, gen))
+
+    def _show_status(self, reply, gen: int) -> None:
+        self._polling = False
+        if gen != self._gen or getattr(self.master, "_closing", False):
+            return
+        sub = self.master.selected()
+        if (sub is None or sub.id != self._sub_id or not self._connected
+                or self._starting or self._stopping):
+            return
+        if reply and reply.get("ok"):
+            self._poll_failures = 0
+            running = bool(reply.get("running"))
+            if not running:
+                if self._run_state == "start_failed":
+                    return
+                if self._run_state in ("running", "stop_failed", "unknown"):
+                    self._running = False
+                    self._stop_failed = False
+                    final = "finished" if self._once else "stopped"
+                    self._set_run_state(final)
+                    self._set_status("已结束" if final == "finished" else "已停止",
+                                     "ok")
+                return
+            self._running = True
+            desired = "stop_failed" if self._stop_failed else "running"
+            if self._run_state != desired:
+                self._set_run_state(desired)
+            raw_channel = str(reply.get("channel") or
+                              ("Interception" if reply.get("mouse") else "SendInput"))
+            channel = {"interception": "Interception",
+                       "sendinput": "SendInput"}.get(raw_channel.lower(), raw_channel)
+            clicked = int(reply.get("clicked") or 0)
+            total = int(reply.get("clicks") or 0)
+            fallback = int(reply.get("sendinput_ok") or 0)
+            failed = int(reply.get("failed") or 0)
+            error = str(reply.get("error") or "")
+            text = f"运行中 · {channel} · 已点 {clicked}/{total}"
+            if fallback:
+                text += f"（退回 SendInput {fallback}）"
+            if failed:
+                text += f" · 失败 {failed}"
+            if error:
+                text += f" · {error}"
+            tone = "ok" if not failed and not error else "warn"
+            if self._stop_failed:
+                text = "停止失败 · " + text
+                tone = "danger"
+            self._set_status(text, tone)
+        else:
+            self._poll_failures += 1
+            if self._running and self._poll_failures >= 2:
+                if self._run_state != "unknown":
+                    self._set_run_state("unknown")
+                self._set_status(
+                    "状态未知：代理无响应或返回错误；可点击停止重试", "warn")
+
+    def shutdown(self) -> None:
+        self._gen += 1
+        self._poll_timer.stop()
+        if self.is_active():
+            sub = self.master.selected()
+            sid = self.master._session(sub) if sub is not None else None
+            if sid is not None:
+                try:
+                    launcher.agent_request(
+                        sid, {"cmd": "stop_play"}, timeout=1.5)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    # ---------------------------------------------------------------- 显示
+    def _set_run_state(self, state: str) -> None:
+        self._run_state = state
+        self._update_controls()
+
+    def _set_status(self, text: str, tone: str = "") -> None:
+        self.status.setText(text)
+        self.status.setToolTip(text)
+        if self.status.property("tone") != tone:
+            self.status.setProperty("tone", tone)
+            _repolish_tree(self.status)
+
+    def _update_controls(self) -> None:
+        sub = self.master.selected()
+        connected = self._connected and sub is not None
+        active = self.is_active()
+        has_scripts = bool(self._paths)
+        selected = self.selected_path() is not None
+        if sub is None:
+            pill_text, pill_kind = "未选择", "idle"
+        elif not connected:
+            pill_text, pill_kind = "未登录", "idle"
+        else:
+            pill_text, pill_kind = self._STATE_PILLS.get(
+                self._run_state, self._STATE_PILLS["idle"])
+        self.state_pill.set_state(pill_text, pill_kind)
+        self.combo.setEnabled(has_scripts and not active)
+        self.edit_button.setEnabled(connected and not active)
+        self.start_button.setEnabled(connected and selected and not active)
+        self.stop_button.setEnabled(
+            connected and (self._starting or self._running) and not self._stopping)
+        self.stop_button.setProperty("running",
+                                     bool(self._starting or self._running))
+        _repolish_tree(self.stop_button)
+        if active:
+            self.edit_button.setToolTip("脚本运行中，停止后可编辑")
+        elif not connected:
+            self.edit_button.setToolTip("登录后可编辑脚本")
+        else:
+            self.edit_button.setToolTip("编辑所选脚本")
+
+        if not active and self._run_state not in (
+                "start_failed", "stop_failed", "unknown"):
+            if sub is None:
+                message = "先选择子系统"
+            elif not connected:
+                message = "先登录该子系统，再运行脚本"
+            elif not has_scripts:
+                message = "还没有脚本，点「编辑…」创建"
+            elif self._run_state == "stopped":
+                message = "已停止"
+            elif self._run_state == "finished":
+                message = "已结束"
+            else:
+                message = "未运行"
+            self._set_status(message, "")
 
 
 class ClickDialog(_Dialog):
