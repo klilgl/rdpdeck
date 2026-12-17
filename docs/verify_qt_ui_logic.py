@@ -442,14 +442,18 @@ def main() -> int:
     check(bar.objectName() == "scriptGroup"
           and bar.edit_button.objectName() == "scriptEdit"
           and not hasattr(bar, "picker")
+          and bar.sep_left.objectName() == "scriptSeparator"
+          and bar.sep_right.objectName() == "scriptSeparator"
+          and bar.sep_left.width() == 1 and bar.sep_right.width() == 1
           and bar.edit_button.parentWidget() is bar
           and bar.status_light.parentWidget() is bar
           and bar.combo.parentWidget() is bar
           and bar.toggle_button.parentWidget() is bar,
-          "script controls use one rounded group, without nested frames")
-    check(bar.title.x() < bar.status_light.x() < bar.combo.x()
-          < bar.toggle_button.x() < bar.edit_button.x(),
-          "script controls follow title / light / select / toggle / edit order")
+          "script controls have no card frame and use two separator lines")
+    check(bar.sep_left.x() < bar.title.x() < bar.status_light.x()
+          < bar.combo.x() < bar.toggle_button.x()
+          < bar.edit_button.x() < bar.sep_right.x(),
+          "script controls follow separator / title / light / select / toggle / edit / separator order")
     check(bar.combo.count() >= 1 and bar.combo.currentText() == "editor-check",
           "script bar lists the saved script library")
     check(bar.toggle_button is not None and bar.edit_button is not None
