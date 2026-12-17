@@ -449,11 +449,11 @@ def main() -> int:
           and bar.status_light.parentWidget() is bar
           and bar.combo.parentWidget() is bar
           and bar.toggle_button.parentWidget() is bar,
-          "script controls have no card frame and use two separator lines")
-    check(bar.sep_left.x() < bar.title.x() < bar.status_light.x()
-          < bar.combo.x() < bar.toggle_button.x()
-          < bar.edit_button.x() < bar.sep_right.x(),
-          "script controls follow separator / title / light / select / toggle / edit / separator order")
+          "script group keeps its card frame and uses internal separator lines")
+    check(bar.title.x() < bar.status_light.x() < bar.sep_left.x()
+          < bar.combo.x() < bar.sep_right.x()
+          < bar.toggle_button.x() < bar.edit_button.x(),
+          "script name picker is bracketed by separators inside the card")
     check(bar.combo.count() >= 1 and bar.combo.currentText() == "editor-check",
           "script bar lists the saved script library")
     check(bar.toggle_button is not None and bar.edit_button is not None

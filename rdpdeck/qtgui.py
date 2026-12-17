@@ -451,6 +451,7 @@ QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-b
 QTableCornerButton::section { background: $HOVER; border: none; }
 
 QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+QFrame#scriptGroup { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
 QFrame#scriptSeparator { background: $BORDER; border: none; }
 QFrame#scriptGroup QComboBox { background: transparent; color: $TEXT; border: 1px solid transparent; border-radius: 7px; padding: 1px 2px 1px 6px; font-size: 12px; min-height: 16px; }
 QFrame#scriptGroup QComboBox:hover { background: $HOVER; border-color: $ACCENT_BORDER; }
@@ -7174,7 +7175,7 @@ class _ScriptBar(QFrame):
         self._status_tone = ""
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(8, 2, 4, 2)
         layout.setSpacing(6)
         self.sep_left = QFrame(self)
         self.sep_left.setObjectName("scriptSeparator")
@@ -7200,13 +7201,13 @@ class _ScriptBar(QFrame):
         self.toggle_button = _ScriptToggleButton(master, self)
         self.toggle_button.clicked.connect(self._on_toggle)
 
-        layout.addWidget(self.sep_left)
         layout.addWidget(self.title)
         layout.addWidget(self.status_light)
+        layout.addWidget(self.sep_left)
         layout.addWidget(self.combo)
+        layout.addWidget(self.sep_right)
         layout.addWidget(self.toggle_button)
         layout.addWidget(self.edit_button)
-        layout.addWidget(self.sep_right)
         for widget in (self.sep_left, self.title, self.status_light, self.combo,
                        self.toggle_button, self.edit_button, self.sep_right):
             layout.setAlignment(widget, Qt.AlignmentFlag.AlignVCenter)
