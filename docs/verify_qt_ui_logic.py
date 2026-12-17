@@ -440,15 +440,16 @@ def main() -> int:
           and bar.height() == w.buttons["compact"].height(),
           "script controls are inline in the main toolbar row")
     check(bar.objectName() == "scriptGroup"
-          and bar.picker.objectName() == "scriptPicker"
+          and bar.edit_button.objectName() == "scriptEdit"
+          and not hasattr(bar, "picker")
           and bar.edit_button.parentWidget() is bar
-          and bar.picker.isAncestorOf(bar.status_light)
-          and bar.picker.isAncestorOf(bar.combo)
-          and bar.picker.isAncestorOf(bar.toggle_button),
-          "script controls use the requested nested rounded frames")
-    check(bar.title.x() < bar.picker.x() < bar.edit_button.x()
-          and bar.status_light.x() < bar.combo.x() < bar.toggle_button.x(),
-          "script controls follow title / picker / edit and light / select / toggle order")
+          and bar.status_light.parentWidget() is bar
+          and bar.combo.parentWidget() is bar
+          and bar.toggle_button.parentWidget() is bar,
+          "script controls use one rounded group, without nested frames")
+    check(bar.title.x() < bar.status_light.x() < bar.combo.x()
+          < bar.toggle_button.x() < bar.edit_button.x(),
+          "script controls follow title / light / select / toggle / edit order")
     check(bar.combo.count() >= 1 and bar.combo.currentText() == "editor-check",
           "script bar lists the saved script library")
     check(bar.toggle_button is not None and bar.edit_button is not None

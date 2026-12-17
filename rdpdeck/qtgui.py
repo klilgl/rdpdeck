@@ -452,11 +452,14 @@ QTableCornerButton::section { background: $HOVER; border: none; }
 
 QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
 QFrame#scriptGroup { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
-QFrame#scriptPicker { background: $HOVER; border: 1px solid $BORDER; border-radius: 9px; }
-QFrame#scriptPicker QComboBox { background: transparent; color: $TEXT; border: 1px solid transparent; border-radius: 7px; padding: 1px 2px 1px 6px; font-size: 12px; min-height: 16px; }
-QFrame#scriptPicker QComboBox:hover { background: $CARD; border-color: $ACCENT_BORDER; }
-QFrame#scriptPicker QComboBox:focus, QFrame#scriptPicker QComboBox[open="true"] { background: $CARD; border-color: $ACCENT; }
-QFrame#scriptPicker QComboBox:disabled { background: transparent; border-color: transparent; color: $MUTED; }
+QFrame#scriptGroup QComboBox { background: transparent; color: $TEXT; border: 1px solid transparent; border-radius: 7px; padding: 1px 2px 1px 6px; font-size: 12px; min-height: 16px; }
+QFrame#scriptGroup QComboBox:hover { background: $HOVER; border-color: $ACCENT_BORDER; }
+QFrame#scriptGroup QComboBox:focus, QFrame#scriptGroup QComboBox[open="true"] { background: $HOVER; border-color: $ACCENT; }
+QFrame#scriptGroup QComboBox:disabled { background: transparent; border-color: transparent; color: $MUTED; }
+QPushButton#scriptEdit { background: transparent; color: $ACCENT; border: 1px solid transparent; border-radius: 7px; padding: 4px 8px; font-size: 12px; font-weight: 600; }
+QPushButton#scriptEdit:hover { background: $ACCENT_SOFT; }
+QPushButton#scriptEdit:disabled { color: $MUTED; }
+QPushButton#scriptEdit:focus { border-color: $ACCENT_BORDER; }
 QLabel#scriptBarTitle { color: $TEXT; font-size: 12.5px; font-weight: 600; }
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
@@ -7171,7 +7174,7 @@ class _ScriptBar(QFrame):
         self._status_tone = ""
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 1, 4, 1)
+        layout.setContentsMargins(8, 2, 4, 2)
         layout.setSpacing(6)
         self.title = QLabel("脚本", self)
         self.title.setObjectName("scriptBarTitle")
@@ -7183,7 +7186,7 @@ class _ScriptBar(QFrame):
         self.combo.setToolTip("选择要运行的脚本")
         self.combo.setAccessibleName("选择脚本")
         self.edit_button = QPushButton("编辑", self)
-        self.edit_button.setObjectName("smallButton")
+        self.edit_button.setObjectName("scriptEdit")
         self.edit_button.setToolTip("编辑所选脚本")
         self.edit_button.setAccessibleName("编辑脚本")
         self.edit_button.clicked.connect(self._edit)
@@ -7191,22 +7194,13 @@ class _ScriptBar(QFrame):
         self.toggle_button = _ScriptToggleButton(master, self)
         self.toggle_button.clicked.connect(self._on_toggle)
 
-        self.picker = QFrame(self)
-        self.picker.setObjectName("scriptPicker")
-        self.picker.setFixedHeight(31)
-        picker_layout = QHBoxLayout(self.picker)
-        picker_layout.setContentsMargins(6, 1, 2, 1)
-        picker_layout.setSpacing(6)
-        picker_layout.addWidget(self.status_light)
-        picker_layout.addWidget(self.combo)
-        picker_layout.addWidget(self.toggle_button)
-        for widget in (self.status_light, self.combo, self.toggle_button):
-            picker_layout.setAlignment(widget, Qt.AlignmentFlag.AlignVCenter)
-
         layout.addWidget(self.title)
-        layout.addWidget(self.picker)
+        layout.addWidget(self.status_light)
+        layout.addWidget(self.combo)
+        layout.addWidget(self.toggle_button)
         layout.addWidget(self.edit_button)
-        for widget in (self.title, self.picker, self.edit_button):
+        for widget in (self.title, self.status_light, self.combo,
+                       self.toggle_button, self.edit_button):
             layout.setAlignment(widget, Qt.AlignmentFlag.AlignVCenter)
 
         self._poll_timer = QTimer(self)
