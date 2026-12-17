@@ -15,6 +15,7 @@ docs/ui-qt-preview-a.png（浅色墨蓝）与 docs/ui-qt-preview-c.png（深色�
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -94,6 +95,27 @@ def _write_demo_config() -> None:
     cfg.save()
 
 
+def _write_demo_scripts() -> None:
+    """写入演示脚本，让主界面脚本区在预览图中处于可用状态。"""
+    scripts = core.data_dir() / "scripts"
+    try:
+        scripts.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    for name, once in (("自动战斗", False), ("每日领取", True)):
+        try:
+            (scripts / f"{name}.json").write_text(
+                json.dumps({
+                    "steps": [{"t": "click", "x": 960, "y": 540,
+                               "button": "left", "wait": 100}],
+                    "jitter": "2", "delay": "5", "once": once,
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+
 class _PreviewLive:
     """演示用“已连接”后端：只提供 stats/counters，不启动 FreeRDP、不碰真实会话。"""
 
@@ -124,6 +146,7 @@ class _PreviewLive:
 
 def main() -> int:
     _write_demo_config()
+    _write_demo_scripts()
     app = qtgui.create_application()
     # 预览图展示管理员状态（不改变真实权限判断，仅本进程内生效）。
     qtgui._is_admin = lambda: True
@@ -249,4 +272,3 @@ if __name__ == "__main__":
     finally:
         shutil.rmtree(_PREVIEW_HOME, ignore_errors=True)
         shutil.rmtree(_PREVIEW_FONTS, ignore_errors=True)
-
