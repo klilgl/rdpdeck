@@ -93,6 +93,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QStyleOptionButton,
+    QStylePainter,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -124,13 +125,13 @@ HELP_TEXT = """\
 这台电脑可以同时登录多个 Windows 账号，每个账号有自己独立的桌面，
 我们把它叫做一个「子系统」。RdpDeck 帮你管理这些桌面。
 
-【四个动作】
+【常用动作】
 
 登录        为选中账号建立桌面，画面原生嵌入界面（FreeRDP，1080p），
             等 10~20 秒，列表状态变成「已登录」。
-打开程序    在它的桌面里启动你配置的 exe。
-关闭程序    只结束那个 exe，桌面还在，可以再打开。
 退出登录    关闭整个桌面，里面的程序全部结束（相当于注销这个账号）。
+脚本        在工具栏的脚本区选择已保存的脚本；圆形按钮用于运行 / 停止，
+            点「编辑」打开脚本编辑器。
 
 【画面调整】
 
@@ -140,11 +141,11 @@ HELP_TEXT = """\
 【注意】
 
 · 画面始终原生嵌入界面，不支持弹出 / 收起成独立窗口。
-· 连接、打开程序、退出登录都需要管理员权限（界面左侧会显示管理员徽标）。
+· 连接、退出登录等操作需要管理员权限（界面左侧会显示管理员徽标）。
 · 鼠标默认处于「释放」状态，按热键（默认 F9）或点工具栏「接管鼠标」后
   才能操作子系统画面；再按一次释放。
-· 接管鼠标时会记录子系统内的光标位置；之后在脚本栏点「编辑…」或打开
-  「模拟点击」，默认 X / Y 就是这个位置（没有记录时使用画面中心）。
+· 接管鼠标时会记录子系统内的光标位置；之后在工具栏脚本区点「编辑」或
+  打开「模拟点击」，默认 X / Y 就是这个位置（没有记录时使用画面中心）。
 """
 
 UI_THEMES = ("a", "c")
@@ -424,6 +425,11 @@ QPushButton#runStop { background: $CARD; color: $TEXT; border: 1px solid $BORDER
 QPushButton#runStop:hover { background: $DANGER_SOFT; color: $DANGER; border-color: $DANGER; }
 QPushButton#runStop[running="true"] { background: $DANGER_SOFT; color: $DANGER; border-color: $DANGER; }
 QPushButton#runStop:disabled { background: $HOVER; color: $MUTED; border-color: $BORDER; }
+QPushButton#scriptToggle { background: $ACCENT; border: 1px solid $ACCENT; border-radius: 17px; padding: 0; }
+QPushButton#scriptToggle:hover { background: $ACCENT_HOVER; border-color: $ACCENT_HOVER; }
+QPushButton#scriptToggle:pressed { background: $ACCENT_PRESS; border-color: $ACCENT_PRESS; }
+QPushButton#scriptToggle:disabled { background: $HOVER; border-color: $BORDER; }
+QPushButton#scriptToggle:focus { border: 2px solid $TEXT; }
 QPushButton#smallButton:focus, QPushButton#smallPrimary:focus, QPushButton#keyPicker:focus,
 QPushButton#keyButton:focus, QPushButton#runStart:focus, QPushButton#runStop:focus,
 QPushButton#btnPrimary:focus, QPushButton#btnGhost:focus, QPushButton#toolButton:focus,
@@ -445,7 +451,6 @@ QHeaderView::section { background: $HOVER; color: $MUTED; border: none; border-b
 QTableCornerButton::section { background: $HOVER; border: none; }
 
 QTextEdit#helpText { background: $CARD; color: $TEXT; border: 1px solid $BORDER; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
-QFrame#scriptBar { background: $CARD; border: 1px solid $BORDER; border-radius: 10px; }
 QLabel#scriptBarTitle { color: $TEXT; font-size: 12.5px; font-weight: 600; }
 QLabel#scriptStatus { font-size: 12px; color: $MUTED; }
 QLabel#scriptStatus[tone="ok"] { color: $OK; }
@@ -1593,7 +1598,7 @@ class App(QMainWindow):
         self._install_hotkey()
 
         if not self._admin:
-            self.log.warn("当前不是管理员：登录 / 打开程序 / 退出登录 会失败。"
+            self.log.warn("当前不是管理员：登录 / 退出登录 会失败。"
                           "点右上角「以管理员重启」（会弹 UAC），或用管理员终端运行 python entry.py")
         else:
             self.log.info("已以管理员身份运行")
@@ -1683,7 +1688,7 @@ class App(QMainWindow):
             self.admin_pill.setToolTip("当前以管理员身份运行")
         else:
             self.admin_pill = Pill("非管理员", "warn", "lg", badge_row)
-            self.admin_pill.setToolTip("当前不是管理员：登录 / 打开程序 / 退出登录会失败")
+        self.admin_pill.setToolTip("当前不是管理员：登录 / 退出登录会失败")
         brh.addWidget(self.admin_pill)
         brh.addStretch(1)
         v.addWidget(badge_row)
@@ -1799,47 +1804,27 @@ class App(QMainWindow):
         bh = QHBoxLayout(bar)
         bh.setContentsMargins(0, 0, 0, 0)
         bh.setSpacing(8)
-        start = self._button("打开程序", "toolButton", "open", "TEXT", 13)
-        start.setToolTip("在子系统桌面里启动配置的 exe")
-        start.clicked.connect(self.on_start)
-        stop = self._button("关闭程序", "toolButton", "close", "TEXT", 13)
-        stop.setToolTip("只结束子系统里的程序，桌面保留")
-        stop.clicked.connect(self.on_stop)
         compact = self._button("显示缩略", "toolButton", "thumb", "TEXT", 13)
         compact.setToolTip("切换完整画面 / 缩略视图（缩略时右侧显示信息面板）")
         compact.clicked.connect(self.toggle_compact)
-        detail = self._button("详细数据", "toolButton", "info", "TEXT", 13)
-        detail.setToolTip("显示 / 隐藏详细数据（会话、进程、内存、帧率等）")
-        detail.clicked.connect(self.toggle_detail)
         more = self._button("", "moreButton", "more", "MUTED", 16)
-        more.setFixedSize(36, 36)
-        more.setToolTip("更多操作：模拟点击 / 截图 / 改密码 / 删除")
+        more.setFixedSize(35, 35)
+        more.setToolTip("更多操作：详细数据 / 模拟点击 / 截图 / 改密码 / 删除")
         more.setAccessibleName("更多操作")
         more.clicked.connect(self._show_more_menu)
-        for key, button in (("start", start), ("stop", stop),
-                            ("compact", compact), ("detail", detail), ("more", more)):
+        for key, button in (("compact", compact), ("more", more)):
             self.buttons[key] = button
-        bh.addWidget(start)
-        bh.addWidget(stop)
+        self.script_bar = _ScriptBar(self)
         bh.addWidget(compact)
-        bh.addWidget(detail)
+        bh.addWidget(self.script_bar)
         bh.addWidget(more)
         bh.addStretch(1)
         capture = self._button("接管鼠标", "captureButton")
-        capture.setToolTip("接管 / 释放鼠标（与热键等效）")
+        capture.setToolTip(f"接管 / 释放鼠标（与热键 {self.cfg.hotkey} 等效）")
         capture.clicked.connect(self.toggle_mouse)
         self.buttons["capture"] = capture
-        self._kbd_label = QLabel(self.cfg.hotkey, bar)
-        self._kbd_label.setObjectName("kbd")
-        self._kbd_label.setFont(_mono_font(11))
-        self._kbd_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._kbd_label.setFixedHeight(24)
-        self._kbd_label.setToolTip("全局热键：收回 / 交还子系统鼠标（可在设置里修改）")
         bh.addWidget(capture)
-        bh.addWidget(self._kbd_label)
         v.addWidget(bar)
-        self.script_bar = _ScriptBar(self)
-        v.addWidget(self.script_bar)
         v.addSpacing(12)
 
         # ---- 舞台（远程桌面画面）：按子系统分辨率比例居中，等比缩放不拉伸
@@ -2031,6 +2016,8 @@ class App(QMainWindow):
         self._empty_icon.set_colors(self._pal["STAGE_ICON_BG"], self._pal["STAGE_SUB"])
         self._refresh_icons()
         self._render_logs()
+        if hasattr(self, "script_bar"):
+            self.script_bar.refresh_theme()
         for widget in QApplication.allWidgets():
             if isinstance(widget, _ComboBox):
                 widget.set_arrow_color(self._pal["MUTED"])
@@ -2358,10 +2345,11 @@ class App(QMainWindow):
         self._hotkey_applied = None
 
     def _refresh_hotkey_labels(self) -> None:
-        """热键文本更新后同步工具栏 / 舞台提示里的键帽。"""
-        kbd = getattr(self, "_kbd_label", None)
-        if kbd is not None:
-            kbd.setText(self.cfg.hotkey)
+        """热键文本更新后同步舞台提示和接管按钮的说明。"""
+        capture = getattr(self, "buttons", {}).get("capture")
+        if capture is not None:
+            capture.setToolTip(
+                f"接管 / 释放鼠标（与热键 {self.cfg.hotkey} 等效）")
         hint_kbd = getattr(self, "_hint_kbd", None)
         if hint_kbd is not None:
             hint_kbd.setText(self.cfg.hotkey)
@@ -2458,6 +2446,8 @@ class App(QMainWindow):
             action.triggered.connect(handler)
             return action
 
+        detail_text = "隐藏详细数据" if getattr(self, "_detail_on", False) else "显示详细数据"
+        add(detail_text, self.toggle_detail, sub is not None)
         add("模拟点击…", self.on_click_tool, sub is not None)
         add("截图", self.on_capture, sub is not None)
         menu.addSeparator()
@@ -2535,7 +2525,7 @@ class App(QMainWindow):
         if not sub:
             for key in ("login",):
                 self.buttons[key].setEnabled(False)
-            for key in ("logoff", "start", "stop", "compact", "detail", "capture", "more"):
+            for key in ("logoff", "compact", "capture", "more"):
                 self.buttons[key].setEnabled(False)
             self._refresh_status_ui(None)
             self._refresh_capture_ui()
@@ -2555,13 +2545,9 @@ class App(QMainWindow):
         self.buttons["login"].setEnabled(not connected)
         self.buttons["logoff"].setEnabled(connected)
         self.buttons["capture"].setEnabled(backend_live)
-        self.buttons["start"].setEnabled(connected)
-        self.buttons["stop"].setEnabled(running)
         self.buttons["compact"].setEnabled(True)
-        self.buttons["detail"].setEnabled(True)
         self.buttons["more"].setEnabled(True)
         self.buttons["compact"].setText("显示完整" if getattr(sub, "compact", False) else "显示缩略")
-        self.buttons["detail"].setText("隐藏详细数据" if getattr(self, "_detail_on", False) else "详细数据")
         self._refresh_capture_ui()
         self._refresh_status_ui(sub, sid=sid, pid=pid, live=live,
                                 backend_live=backend_live, connected=connected,
@@ -3858,7 +3844,7 @@ class App(QMainWindow):
         def done(ok):
             if not ok:
                 self.log.warn(
-                    f"{sub.name}：会话内代理没有启动，脚本 / 连点 / 抓帧 / 打开程序会不可用"
+            f"{sub.name}：会话内代理没有启动，脚本 / 连点 / 抓帧会不可用"
                     "（可重新登录该子系统重试）")
 
         self._run_bg(work, done)
@@ -3981,46 +3967,7 @@ class App(QMainWindow):
     def _cooldown_left(self) -> float:
         return max(0.0, self._connect_cooldown_until - time.time())
 
-    # ---------------------------------------------------------------- 程序 / 窗口 / 截图
-
-    def on_start(self) -> None:
-        sub = self.selected()
-        if not sub:
-            return
-        if not sub.exe:
-            show_warning(self, "还没配程序", "先用「添加子系统」给这个子系统选一个 exe。")
-            return
-        self._set_status(f"正在打开 {sub.exe} …")
-
-        def work():
-            if launcher.session_for(sub) is None:
-                self.log.info(f"{sub.user} 未登录，先自动登录")
-                launcher.connect_client(sub, self.log)
-            return launcher.launch(sub, self.log)
-
-        def done(pid):
-            self._set_status(f"程序已打开（PID {pid}）" if pid else "打开失败，看日志")
-            self.refresh_list()
-
-        self._run_bg(work, done)
-
-    def on_stop(self) -> None:
-        sub = self.selected()
-        if not sub:
-            return
-        sid = self._session(sub)
-        if sid is None or not sub.exe:
-            show_info(self, "提示", "这个子系统没有在运行程序。\n要关掉整个桌面，请用「退出登录」。")
-            return
-        pid = self._pid(sub)
-        if not pid:
-            show_info(self, "提示", "这个子系统里没有正在运行的程序。\n「关闭程序」只关 exe，不关桌面。")
-            return
-        if not ask_yes_no(self, "确认", f"关闭 {sub.name} 里的程序（PID {pid}）？\n桌面会保留。"):
-            return
-        launcher.stop(pid)
-        self.log.ok(f"已关闭 {sub.name} 的程序（PID {pid}）")
-        self.refresh_list()
+    # ---------------------------------------------------------------- 截图
 
     def on_capture(self) -> None:
         sub = self.selected()
@@ -7084,8 +7031,102 @@ class ScriptDialog(_Dialog):
         super().done(result)
 
 
-class _ScriptBar(QFrame):
-    """主界面常驻脚本控制条：选择脚本、运行/停止、显示实时状态。"""
+class _ScriptStatusLight(QWidget):
+    """工具栏里的脚本状态指示灯；文字放在 tooltip 里。"""
+
+    _ROLES = {
+        "idle": "MUTED",
+        "run": "OK",
+        "warn": "WARN",
+        "danger": "DANGER",
+        "accent": "ACCENT",
+    }
+
+    def __init__(self, host: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._host = host
+        self._kind = "idle"
+        self.setFixedSize(14, 14)
+        self.set_state("未运行", "idle", "未运行")
+
+    def set_state(self, label: str, kind: str, detail: str) -> None:
+        self._kind = kind
+        self.setToolTip(detail or label)
+        self.setAccessibleName(
+            f"脚本状态：{label}" + (f"。{detail}" if detail and detail != label else ""))
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        palette = getattr(self._host, "_pal", None) or THEMES[DEFAULT_THEME]
+        role = self._ROLES.get(self._kind, "MUTED")
+        color = QColor(palette.get(role, palette.get("MUTED", "#5F6675")))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        halo = QColor(color)
+        halo.setAlpha(48)
+        painter.setBrush(halo)
+        painter.drawEllipse(0, 0, 14, 14)
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(3.5, 3.5, 7, 7))
+        painter.end()
+
+
+class _ScriptToggleButton(QPushButton):
+    """圆形播放/暂停切换按钮（不是两个独立按钮）。"""
+
+    def __init__(self, host: QWidget, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._host = host
+        self._running = False
+        self.setObjectName("scriptToggle")
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._sync_accessibility()
+
+    def set_running(self, running: bool) -> None:
+        running = bool(running)
+        if self._running == running:
+            return
+        self._running = running
+        self._sync_accessibility()
+        self.update()
+
+    def _sync_accessibility(self) -> None:
+        if self._running:
+            self.setToolTip("停止当前脚本")
+            self.setAccessibleName("停止脚本")
+        else:
+            self.setToolTip("运行所选脚本")
+            self.setAccessibleName("运行脚本")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = QStylePainter(self)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        palette = getattr(self._host, "_pal", None) or THEMES[DEFAULT_THEME]
+        color = QColor(palette.get("WHITE", "#FFFFFF") if self.isEnabled()
+                       else palette.get("MUTED", "#5F6675"))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self._running:
+            painter.drawRoundedRect(QRectF(cx - 5.0, cy - 6.0, 3.0, 12.0), 1.0, 1.0)
+            painter.drawRoundedRect(QRectF(cx + 2.0, cy - 6.0, 3.0, 12.0), 1.0, 1.0)
+        else:
+            path = QPainterPath()
+            path.moveTo(cx - 3.5, cy - 5.5)
+            path.lineTo(cx - 3.5, cy + 5.5)
+            path.lineTo(cx + 5.5, cy)
+            path.closeSubpath()
+            painter.drawPath(path)
+        painter.end()
+
+
+class _ScriptBar(QWidget):
+    """工具栏内嵌的紧凑脚本控制组：选择、编辑、状态灯、启动/停止切换。"""
 
     _STATE_PILLS = {
         "idle": ("未运行", "idle"),
@@ -7093,7 +7134,7 @@ class _ScriptBar(QFrame):
         "running": ("运行中", "run"),
         "stopping": ("停止中…", "warn"),
         "stopped": ("已停止", "idle"),
-        "finished": ("已结束", "run"),
+        "finished": ("已结束", "idle"),
         "unknown": ("状态未知", "warn"),
         "start_failed": ("启动失败", "danger"),
         "stop_failed": ("停止失败", "danger"),
@@ -7102,8 +7143,8 @@ class _ScriptBar(QFrame):
     def __init__(self, master: "App") -> None:
         super().__init__(master)
         self.master = master
-        self.setObjectName("scriptBar")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(35)
         self._scripts_dir = core.data_dir() / "scripts"
         self._sub_id: int | None = None
         self._connected = False
@@ -7119,48 +7160,37 @@ class _ScriptBar(QFrame):
         self._stop_failed = False
         self._once = False
         self._run_state = "idle"
+        self._detail_text = "未运行"
+        self._status_tone = ""
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
         self.title = QLabel("脚本", self)
         self.title.setObjectName("scriptBarTitle")
-        self.title.setToolTip("选择并运行已保存的脚本；编辑请点「编辑…」")
+        self.title.setToolTip("选择并运行已保存的脚本；编辑请点「编辑」")
         self.combo = _ComboBox(self)
-        self.combo.setMinimumWidth(190)
-        self.combo.setMaximumWidth(280)
+        self.combo.setMinimumWidth(150)
+        self.combo.setMaximumWidth(220)
         self.combo.setToolTip("选择要运行的脚本")
         self.combo.setAccessibleName("选择脚本")
-        self.edit_button = QPushButton("编辑…", self)
+        self.edit_button = QPushButton("编辑", self)
         self.edit_button.setObjectName("smallButton")
         self.edit_button.setToolTip("编辑所选脚本")
         self.edit_button.setAccessibleName("编辑脚本")
         self.edit_button.clicked.connect(self._edit)
-        self.state_pill = Pill("未运行", "idle", "lg", self)
-        self.status = QLabel("", self)
-        self.status.setObjectName("scriptStatus")
-        self.status.setSizePolicy(QSizePolicy.Policy.Ignored,
-                                  QSizePolicy.Policy.Preferred)
-        self.status.setMinimumWidth(120)
-        self.start_button = QPushButton("运行", self)
-        self.start_button.setObjectName("runStart")
-        self.start_button.setToolTip("在当前子系统运行所选脚本")
-        self.start_button.setAccessibleName("运行脚本")
-        self.start_button.clicked.connect(self.start)
-        self.stop_button = QPushButton("停止", self)
-        self.stop_button.setObjectName("runStop")
-        self.stop_button.setToolTip("停止当前运行的脚本")
-        self.stop_button.setAccessibleName("停止脚本")
-        self.stop_button.clicked.connect(self.stop)
+        self.status_light = _ScriptStatusLight(master, self)
+        self.toggle_button = _ScriptToggleButton(master, self)
+        self.toggle_button.clicked.connect(self._on_toggle)
 
         layout.addWidget(self.title)
         layout.addWidget(self.combo)
         layout.addWidget(self.edit_button)
-        layout.addStretch(1)
-        layout.addWidget(self.state_pill)
-        layout.addWidget(self.status, 1)
-        layout.addWidget(self.start_button)
-        layout.addWidget(self.stop_button)
+        layout.addWidget(self.status_light)
+        layout.addWidget(self.toggle_button)
+        for widget in (self.title, self.combo, self.edit_button,
+                       self.status_light, self.toggle_button):
+            layout.setAlignment(widget, Qt.AlignmentFlag.AlignVCenter)
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1500)
@@ -7294,7 +7324,7 @@ class _ScriptBar(QFrame):
         steps, skipped = ScriptDialog._sanitize_steps(raw_steps)
         if not steps:
             show_error(self.master, "脚本读取失败",
-                       "这个脚本没有可运行步骤，请点「编辑…」添加步骤。")
+                       "这个脚本没有可运行步骤，请点「编辑」添加步骤。")
             return None
         try:
             jitter = max(0, int(payload.get("jitter", 0)))
@@ -7324,6 +7354,12 @@ class _ScriptBar(QFrame):
             return
         path = self.selected_path()
         self.master.open_script_editor(path)
+
+    def _on_toggle(self) -> None:
+        if self._starting or self._running:
+            self.stop()
+        else:
+            self.start()
 
     def start(self) -> None:
         if self._preview_blocked():
@@ -7531,17 +7567,35 @@ class _ScriptBar(QFrame):
                 except Exception:  # noqa: BLE001
                     pass
 
+    def refresh_theme(self) -> None:
+        self.status_light.update()
+        self.toggle_button.update()
+        self._update_status_light()
+
     # ---------------------------------------------------------------- 显示
     def _set_run_state(self, state: str) -> None:
         self._run_state = state
         self._update_controls()
 
     def _set_status(self, text: str, tone: str = "") -> None:
-        self.status.setText(text)
-        self.status.setToolTip(text)
-        if self.status.property("tone") != tone:
-            self.status.setProperty("tone", tone)
-            _repolish_tree(self.status)
+        self._detail_text = text
+        self._status_tone = tone
+        self._update_status_light()
+
+    def _update_status_light(self) -> None:
+        sub = self.master.selected()
+        if sub is None:
+            label, kind = "未选择", "idle"
+        elif not self._connected:
+            label, kind = "未登录", "idle"
+        else:
+            label, kind = self._STATE_PILLS.get(
+                self._run_state, self._STATE_PILLS["idle"])
+            if (self._run_state in ("running", "stop_failed", "unknown")
+                    and self._status_tone in ("warn", "danger")):
+                kind = self._status_tone
+        self.status_light.set_state(
+            label, kind, self._detail_text or label)
 
     def _update_controls(self) -> None:
         sub = self.master.selected()
@@ -7549,22 +7603,12 @@ class _ScriptBar(QFrame):
         active = self.is_active()
         has_scripts = bool(self._paths)
         selected = self.selected_path() is not None
-        if sub is None:
-            pill_text, pill_kind = "未选择", "idle"
-        elif not connected:
-            pill_text, pill_kind = "未登录", "idle"
-        else:
-            pill_text, pill_kind = self._STATE_PILLS.get(
-                self._run_state, self._STATE_PILLS["idle"])
-        self.state_pill.set_state(pill_text, pill_kind)
         self.combo.setEnabled(has_scripts and not active)
         self.edit_button.setEnabled(connected and not active)
-        self.start_button.setEnabled(connected and selected and not active)
-        self.stop_button.setEnabled(
-            connected and (self._starting or self._running) and not self._stopping)
-        self.stop_button.setProperty("running",
-                                     bool(self._starting or self._running))
-        _repolish_tree(self.stop_button)
+        self.toggle_button.setEnabled(
+            connected and not self._stopping
+            and (self._starting or self._running or selected))
+        self.toggle_button.set_running(self._starting or self._running)
         if active:
             self.edit_button.setToolTip("脚本运行中，停止后可编辑")
         elif not connected:
@@ -7579,7 +7623,7 @@ class _ScriptBar(QFrame):
             elif not connected:
                 message = "先登录该子系统，再运行脚本"
             elif not has_scripts:
-                message = "还没有脚本，点「编辑…」创建"
+                message = "还没有脚本，点「编辑」创建"
             elif self._run_state == "stopped":
                 message = "已停止"
             elif self._run_state == "finished":
@@ -7587,6 +7631,7 @@ class _ScriptBar(QFrame):
             else:
                 message = "未运行"
             self._set_status(message, "")
+        self._update_status_light()
 
 
 class ClickDialog(_Dialog):

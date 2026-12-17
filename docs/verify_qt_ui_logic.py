@@ -41,18 +41,23 @@ def main() -> int:
     sub = w.selected()
     check(not w._list_empty.isVisible(),
           "sidebar empty hint is hidden while subsystems exist")
-    check(w.buttons["capture"].height() == w.buttons["start"].height(),
+    check(w.buttons["capture"].height() == w.buttons["compact"].height()
+          == w.buttons["more"].height(),
           "main toolbar actions share one height")
 
-    # 1) 按钮集合：有 compact/detail，没有 open_window
-    check("compact" in w.buttons and "detail" in w.buttons, "toolbar has compact + detail buttons")
+    # 1) 按钮集合：有 compact/more，没有 open_window
+    check("compact" in w.buttons and "more" in w.buttons,
+          "toolbar has compact + more buttons")
     check("open_window" not in w.buttons, "toolbar has no open_window button")
+    check(not hasattr(w, "on_start") and not hasattr(w, "on_stop"),
+          "main window no longer exposes manual open/close program actions")
     for dead in ("toggle_popout", "on_open_window", "on_hide_window"):
         check(not hasattr(w, dead), f"popout method removed: {dead}")
 
     # 2) 初始文案
     check(w.buttons["compact"].text() == "显示缩略", f"compact btn initial = {w.buttons['compact'].text()!r}")
-    check(w.buttons["detail"].text() == "详细数据", f"detail btn initial = {w.buttons['detail'].text()!r}")
+    check(all(key not in w.buttons for key in ("start", "stop", "detail")),
+          "toolbar dropped open/close program and detail buttons")
     check(not w.info_frame.isVisible(), "info panel hidden initially")
 
     # 3) 详细数据开关（完整画面下）
@@ -60,7 +65,6 @@ def main() -> int:
     rqp._pump(60)
     check(w._detail_on is True, "toggle_detail -> on")
     check(w.info_frame.isVisible(), "info panel visible in full mode")
-    check(w.buttons["detail"].text() == "隐藏详细数据", f"detail btn text = {w.buttons['detail'].text()!r}")
     geo = w.info_frame.geometry()
     check(geo.x() >= 0 and geo.x() + geo.width() <= w.stage.width() + 2,
           f"info panel within stage: x={geo.x()} w={geo.width()} stage={w.stage.width()}")
@@ -432,11 +436,16 @@ def main() -> int:
     rqp._pump(30)
     check(bar.isVisible() and bar.title.text() == "脚本",
           "main window has a permanent script bar")
+    check(bar.parentWidget() is w.buttons["compact"].parentWidget()
+          and bar.height() == w.buttons["compact"].height(),
+          "script controls are inline in the main toolbar row")
     check(bar.combo.count() >= 1 and bar.combo.currentText() == "editor-check",
           "script bar lists the saved script library")
-    check(bar.start_button is not None and bar.stop_button is not None
-          and bar.edit_button is not None,
-          "script bar provides run, stop and edit controls")
+    check(bar.toggle_button is not None and bar.edit_button is not None
+          and bar.status_light is not None
+          and not hasattr(bar, "start_button")
+          and not hasattr(bar, "stop_button"),
+          "script bar uses one round run/pause toggle and a status light")
     w._apply_rows([])
     rqp._pump(60)
     check(w._list_empty.isVisible() and not w.buttons["login"].isEnabled()
