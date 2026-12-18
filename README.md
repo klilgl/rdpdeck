@@ -8,8 +8,8 @@
 > Windows 上启用多会话，这会修改微软 `termsrv.dll` 的行为，**可能违反 Microsoft EULA**。
 > 请自行评估合规性，**使用风险自负**。本项目按 GPLv3 提供，不含任何担保。
 
-> **当前版本：2.1.0**（PySide6/Qt 6 主界面、脚本编辑器、脚本 API、主界面脚本控制）。
-> 更新说明见 [RELEASE-NOTES-v2.1.0.md](RELEASE-NOTES-v2.1.0.md)。
+> **当前版本：2.1.1 beta**（修复鼠标/键盘输入状态残留，更新 wedge 分析）。
+> 更新说明见 [RELEASE-NOTES-v2.1.1.md](RELEASE-NOTES-v2.1.1.md)。
 
 ## 功能
 
