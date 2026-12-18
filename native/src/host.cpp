@@ -93,6 +93,16 @@ struct rdh_host
 	volatile LONG cursor_clipped;
 	volatile LONG pending_char_key; /* 刚转发过 WM_KEYDOWN，紧随的 WM_CHAR 是它的翻译结果 */
 
+	/* 已转发给远端、但还没收到 keyup/button-up 的输入（仅窗口线程读写）。
+	 * 失焦/释放捕获/切换输入模式/隐藏/断开时必须补发释放，否则远端会
+	 * 认为键还按着——典型：按 Win 打开本机开始菜单后 keyup 丢失，
+	 * 子系统里 Win 一直处于按下状态。 */
+	UINT32 pressed_keys[64];
+	int n_pressed;
+	BOOL mouse_down[3];
+	int last_mx, last_my;
+	BOOL suppress_capture_release; /* 内部释放捕获时不要误释放仍按住的键 */
+
 	int desk_w, desk_h; /* 远端分辨率 */
 	/* 诊断计数：消息收到多少、真正发进 RDP 多少 */
 	volatile LONG c_msg_mouse;
@@ -380,21 +390,21 @@ static void crash_install_filter(void)
 
 /* ------------------------------------------------------------------ 输入 */
 
-static void send_mouse(rdh_host* h, UINT16 flags, int px, int py)
+static BOOL send_mouse(rdh_host* h, UINT16 flags, int px, int py)
 {
 	int cw, ch;
 	RECT rc;
 	if (!h || !h->ctx || !h->ctx->input)
-		return;
+		return FALSE;
 	/* 释放状态且未开启"可交互"时，鼠标事件一律不转发 */
 	if (InterlockedCompareExchange(&h->input_mode, 0, 0) == RDH_INPUT_RELEASED_BLOCK)
-		return;
+		return FALSE;
 	if (!GetClientRect(h->hwnd, &rc))
-		return;
+		return FALSE;
 	cw = rc.right - rc.left;
 	ch = rc.bottom - rc.top;
 	if (cw <= 0 || ch <= 0)
-		return;
+		return FALSE;
 	/* 窗口坐标 -> 远端会话坐标 */
 	int x = (int)((int64_t)px * h->desk_w / cw);
 	int y = (int)((int64_t)py * h->desk_h / ch);
@@ -404,21 +414,117 @@ static void send_mouse(rdh_host* h, UINT16 flags, int px, int py)
 	if (y > h->desk_h - 1) y = h->desk_h - 1;
 	freerdp_input_send_mouse_event(h->ctx->input, flags, (UINT16)x, (UINT16)y);
 	InterlockedIncrement(&h->c_sent_mouse);
+	h->last_mx = x;
+	h->last_my = y;
+	/* 记录按下/松开，失焦或切输入模式时补发 button-up（仅窗口线程访问） */
+	if (flags & PTR_FLAGS_DOWN)
+	{
+		if (flags & PTR_FLAGS_BUTTON1) h->mouse_down[0] = TRUE;
+		else if (flags & PTR_FLAGS_BUTTON2) h->mouse_down[1] = TRUE;
+		else if (flags & PTR_FLAGS_BUTTON3) h->mouse_down[2] = TRUE;
+	}
+	else if (!(flags & PTR_FLAGS_MOVE))
+	{
+		if (flags & PTR_FLAGS_BUTTON1) h->mouse_down[0] = FALSE;
+		else if (flags & PTR_FLAGS_BUTTON2) h->mouse_down[1] = FALSE;
+		else if (flags & PTR_FLAGS_BUTTON3) h->mouse_down[2] = FALSE;
+	}
 	/* 立刻叫醒 RDP 线程，否则要等下一次超时才真正发出去 */
 	if (h->input_event)
 		SetEvent(h->input_event);
+	return TRUE;
 }
 
-static void send_key(rdh_host* h, UINT32 scancode, BOOL down, BOOL repeat)
+static BOOL send_key(rdh_host* h, UINT32 scancode, BOOL down, BOOL repeat)
 {
+	BOOL ok;
 	if (!h || !h->ctx || !h->ctx->input)
-		return;
+		return FALSE;
 	if (InterlockedCompareExchange(&h->input_mode, 0, 0) == RDH_INPUT_RELEASED_BLOCK)
-		return;
-	freerdp_input_send_keyboard_event_ex(h->ctx->input, down, repeat, scancode);
+		return FALSE;
+	ok = freerdp_input_send_keyboard_event_ex(h->ctx->input, down, repeat, scancode);
 	InterlockedIncrement(&h->c_sent_key);
 	if (h->input_event)
 		SetEvent(h->input_event);
+	return ok;
+}
+
+/* ---------------------------------------------------------------- 按键状态跟踪 */
+
+static void pressed_add(rdh_host* h, UINT32 scancode)
+{
+	if (!h)
+		return;
+	for (int i = 0; i < h->n_pressed; i++)
+	{
+		if (h->pressed_keys[i] == scancode)
+			return;   /* 自动重复的 keydown 不重复记 */
+	}
+	if (h->n_pressed < (int)(sizeof(h->pressed_keys) / sizeof(h->pressed_keys[0])))
+		h->pressed_keys[h->n_pressed++] = scancode;
+}
+
+static void pressed_remove(rdh_host* h, UINT32 scancode)
+{
+	if (!h)
+		return;
+	for (int i = 0; i < h->n_pressed; i++)
+	{
+		if (h->pressed_keys[i] == scancode)
+		{
+			h->pressed_keys[i] = h->pressed_keys[--h->n_pressed];
+			return;
+		}
+	}
+}
+
+/* 把已转发给远端、但还没收到 keyup/button-up 的输入全部释放。
+ * 调用点：失焦、捕获变化、窗口失活/隐藏、切换输入模式、断开。
+ * 这里**绕过** input_mode 门控直接发：进入"释放且屏蔽"后 send_key 会丢弃
+ * keyup，远端就会一直认为键按着（按 Win 打开本机开始菜单后卡 Win 的根因）。 */
+static void release_all_input(rdh_host* h, const char* why)
+{
+	int nk;
+	int nb = 0;
+
+	if (!h)
+		return;
+	nk = h->n_pressed;
+	if (h->ctx && h->ctx->input)
+	{
+		for (int i = 0; i < nk; i++)
+		{
+			freerdp_input_send_keyboard_event_ex(h->ctx->input, FALSE, FALSE,
+			                                     h->pressed_keys[i]);
+			InterlockedIncrement(&h->c_sent_key);
+		}
+		for (int b = 0; b < 3; b++)
+		{
+			UINT16 flag;
+			if (!h->mouse_down[b])
+				continue;
+			flag = b == 0 ? PTR_FLAGS_BUTTON1
+			              : (b == 1 ? PTR_FLAGS_BUTTON2 : PTR_FLAGS_BUTTON3);
+			freerdp_input_send_mouse_event(h->ctx->input, flag,
+			                               (UINT16)h->last_mx, (UINT16)h->last_my);
+			InterlockedIncrement(&h->c_sent_mouse);
+			h->mouse_down[b] = FALSE;
+			nb++;
+		}
+		if ((nk > 0 || nb > 0) && h->input_event)
+			SetEvent(h->input_event);
+	}
+	else
+	{
+		for (int b = 0; b < 3; b++)
+			h->mouse_down[b] = FALSE;
+		nk = 0;
+	}
+	h->n_pressed = 0;
+	InterlockedExchange(&h->pending_char_key, 0);
+	if (nk > 0 || nb > 0)
+		rdh_log(h, 2, "input: released %d key(s) + %d mouse button(s) (%s)",
+		        nk, nb, why ? why : "?");
 }
 
 /* ------------------------------------------------------------------ 绘制 */
@@ -539,7 +645,15 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		case WM_LBUTTONUP:
 			if (h)
 			{
-				ReleaseCapture();
+				if (GetCapture() == hwnd)
+				{
+					/* ReleaseCapture sends WM_CAPTURECHANGED synchronously.
+					 * This is the normal end of a click, not a focus/capture
+					 * loss; do not flush held keyboard keys here. */
+					h->suppress_capture_release = TRUE;
+					ReleaseCapture();
+					h->suppress_capture_release = FALSE;
+				}
 				send_mouse(h, PTR_FLAGS_BUTTON1, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
 			}
 			return 0;
@@ -594,10 +708,18 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 				 * pending_char_key 又会让 IME 提交的字符被当成"已发过"吞掉。 */
 				if (wp == VK_PROCESSKEY)
 					return 0;
+				/* 只转发“当前仍持有焦点”的按键。Win 键会打开本机开始菜单：
+				 * keydown 可能先在队列里、焦点随后切走才被处理。若此时还转发，
+				 * 远端只能收到 Win down、永远等不到 keyup —— 光靠失焦释放
+				 * 救不了这个“迟到”的 keydown，必须在入口按焦点状态丢弃。 */
+				if (GetFocus() != hwnd)
+					return 0;
 				UINT32 sc = ((lp >> 16) & 0xFF);
 				BOOL ext = (lp & (1 << 24)) != 0;
 				BOOL repeat = (lp & (1 << 30)) != 0;
-				send_key(h, MAKE_RDP_SCANCODE((BYTE)sc, ext), TRUE, repeat);
+				UINT32 rdpsc = MAKE_RDP_SCANCODE((BYTE)sc, ext);
+				if (send_key(h, rdpsc, TRUE, repeat))
+					pressed_add(h, rdpsc);
 				/* 标记：TranslateMessage 随后会为这次按键产生一个 WM_CHAR，
 				 * 那是同一次按键的翻译结果，不能再当独立输入发一遍。 */
 				InterlockedExchange(&h->pending_char_key, 1);
@@ -610,7 +732,9 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			{
 				UINT32 sc = ((lp >> 16) & 0xFF);
 				BOOL ext = (lp & (1 << 24)) != 0;
-				send_key(h, MAKE_RDP_SCANCODE((BYTE)sc, ext), FALSE, FALSE);
+				UINT32 rdpsc = MAKE_RDP_SCANCODE((BYTE)sc, ext);
+				send_key(h, rdpsc, FALSE, FALSE);
+				pressed_remove(h, rdpsc);
 				/* 方向键/F 键这类不会产生 WM_CHAR，清掉标记，
 				 * 免得之后真正的输入法字符被误判成"已发过"。 */
 				InterlockedExchange(&h->pending_char_key, 0);
@@ -626,6 +750,8 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			 */
 			if (h && h->ctx && h->ctx->input)
 			{
+				if (GetFocus() != hwnd)
+					return 0;   /* 焦点已不在宿主上，迟到的字符不再注入 */
 				if (InterlockedExchange(&h->pending_char_key, 0))
 					return 0;   /* 已被 scancode 覆盖 */
 				if (InterlockedCompareExchange(&h->input_mode, 0, 0)
@@ -655,12 +781,18 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 			 * 否则光标被一直困在画面里，用户会以为程序卡住了。 */
 			if (h && InterlockedExchange(&h->cursor_clipped, 0))
 				ClipCursor(NULL);
-			/* 失焦时不会有对应的 KEYUP，残留的标记会吞掉下一个真实字符。 */
+			/* 失焦时不会有对应的 KEYUP：把还按着的键/鼠标键全部补发 keyup，
+			 * 否则远端会卡键（按 Win 打开本机开始菜单后 Win 一直按着）。 */
 			if (h)
+			{
+				release_all_input(h, "focus lost");
 				InterlockedExchange(&h->pending_char_key, 0);
+			}
 			return 0;
 
 		case WM_ACTIVATE:
+			if (h && LOWORD(wp) == WA_INACTIVE)
+				release_all_input(h, "window deactivated");
 			return 0;
 
 		case WM_MOVE:
@@ -675,8 +807,18 @@ static LRESULT CALLBACK rdh_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 
 	case WM_CAPTURECHANGED:
-		if (h && InterlockedExchange(&h->cursor_clipped, 0))
-			ClipCursor(NULL);
+		if (h)
+		{
+			if (!h->suppress_capture_release)
+				release_all_input(h, "capture changed");
+			if (InterlockedExchange(&h->cursor_clipped, 0))
+				ClipCursor(NULL);
+		}
+		return 0;
+
+	case WM_SHOWWINDOW:
+		if (h && !wp)
+			release_all_input(h, "window hidden");
 		return 0;
 
 
@@ -1301,6 +1443,10 @@ void rdh_set_input_mode(void* handle, int mode)
 	if (!h)
 		return;
 
+	/* 切换模式（F9 接管/释放等）前先把已按下的键/鼠标键释放掉：
+	 * 进入"释放且屏蔽"后 keyup 会被 send_key 丢弃，远端就会卡键。 */
+	release_all_input(h, mode == RDH_INPUT_CAPTURED ? "capture on" : "capture off");
+
 	InterlockedExchange(&h->input_mode, (LONG)mode);
 
 	if (mode == RDH_INPUT_CAPTURED)
@@ -1355,6 +1501,7 @@ void rdh_disconnect(void* handle)
 	rdh_host* h = (rdh_host*)handle;
 	if (!h)
 		return;
+	release_all_input(h, "disconnect");
 	InterlockedExchange(&h->stop, 1);
 	if (h->input_event)
 		SetEvent(h->input_event);   /* 让 RDP 线程立刻退出等待 */
