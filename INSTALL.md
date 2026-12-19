@@ -3,9 +3,23 @@
 ## 系统要求
 - Windows 10/11 客户端版（Home/Pro），x64
 - 管理员权限
-- 已安装 RDPWrap 且 ini 匹配本机 termsrv.dll 版本
 
-## 安装步骤
+## 使用安装程序（推荐）
+
+1. 下载 `RdpDeck-Setup-*.exe`，**右键 → 以管理员身份运行**。
+2. 安装程序会检测并安装缺失的依赖：
+   - Microsoft Visual C++ 2015-2022 Redistributable x64（缺失时自动安装）
+   - RDPWrap（缺失时安装；默认勾选，可取消。会修改 `termsrv.dll`，可能违反 Microsoft EULA）
+   - Interception 输入驱动（缺失时安装并复制 x64 DLL；默认勾选，可取消，安装后需重启）
+3. 在「准备安装」页可看到依赖的当前状态和即将安装的项。
+4. 如安装器提示重启，请重启后再运行 RdpDeck。
+5. 从「应用和功能」卸载 RdpDeck 不会自动卸载 VC++、RDPWrap、Interception
+   这些共享系统组件。
+
+> 安装器自带上述依赖的安装文件，不需要手动下载。RDPWrap 的 `rdpwrap.ini`
+> 需支持本机 `termsrv.dll`；安装器使用与当前发布包相同的组件和当前 ini。
+
+## 便携 zip 安装步骤
 
 1. **解压**本压缩包到任意目录（路径建议不含中文/空格）。
    目录结构应为：

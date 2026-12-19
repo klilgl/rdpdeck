@@ -37,7 +37,17 @@
 
 ## 安装 / 运行
 
-### 方式 A：直接用发布包（推荐，普通用户）
+### 方式 A：安装程序（推荐，普通用户）
+
+1. 从 [Releases](https://github.com/klilgl/rdpdeck/releases) 下载 `RdpDeck-Setup-*.exe`
+2. **右键 → 以管理员身份运行**
+3. 安装器会自动检测缺失的依赖并安装：Visual C++ 运行库、RDPWrap、Interception
+   - 后两项为默认勾选任务，可在「依赖组件」页取消
+   - RDPWrap 会修改 `termsrv.dll`，可能违反 Microsoft EULA；Interception 安装后需重启
+4. 如提示重启，请重启后再运行 RdpDeck
+5. 通过「应用和功能」卸载 RdpDeck 不会自动卸载 VC++、RDPWrap、Interception 这些共享系统组件
+
+### 方式 A2：便携 zip（普通用户，手动装依赖）
 
 1. 从 [Releases](https://github.com/klilgl/rdpdeck/releases) 下载 `RdpDeck-*-win-x64.zip`
 2. 解压（**保留 `native/runtime/`**，别只拷 exe）
@@ -97,6 +107,10 @@ cmake --build native/build --config Release
 （会先运行验证，再构建 `dist\RdpDeck.exe`，在 `releases\` 下生成 zip，
 解包复核全部文件与运行时依赖并输出 SHA256；可用 `-SkipTests` / `-SkipBuild` 跳过对应步骤。）
 
+安装器：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-installer.ps1`
+（需要先把 VC++、Interception、RDPWrap 放到 `installer\deps\`，见 `installer\README.md`；
+生成 `releases\RdpDeck-Setup-*.exe` 和对应 `.sha256`。）
+
 > 提权是硬要求：创建/注销会话、`schtasks`、`cmdkey`、RDPWrap 状态检查都要管理员权限。
 > 以普通权限启动时界面能打开，但登录会失败。
 
@@ -132,7 +146,8 @@ rdpdeck.agent / supervisor    代理宏 / 进程守护
 - 2.0.0 及更早的版本曾以 MIT 发布，已获得的副本仍可按 MIT 使用（不可撤回）；
   2.0.1 起适用 GPLv3。
 - 第三方组件许可：见 `NOTICES.md`（FreeRDP/FFmpeg/OpenSSL/Interception/RDPWrap 等）
-- Qt for Python / Qt 6 使用 LGPLv3，发布包随附 `LICENSE.LGPLv3`。
+- Qt for Python / Qt 6 与 Interception 使用 LGPLv3，随附 `LICENSE.LGPLv3`；
+  RDPWrap 使用 Apache 2.0，全文见 `LICENSE.Apache-2.0`。
 - **不随包分发**微软二进制（termsrv.dll/更新包）。源码仓库不提交任何二进制；
   发布包随附的运行时 DLL 遵循各自许可，FFmpeg 为 GPLv3，详见 `NOTICES.md` 与
   `COMPLIANCE.md`（对应源码与书面要约）。

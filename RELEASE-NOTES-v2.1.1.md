@@ -3,6 +3,14 @@
 本版修复原生宿主里的鼠标/键盘输入状态残留，并更新了 session wedge 的结论与缓解建议。
 功能基础见 [2.1.0 beta](https://github.com/klilgl/rdpdeck/releases/tag/v2.1.0beta)。
 
+## 📥 安装程序
+
+- 新增 `RdpDeck-Setup-2.1.1beta.exe`：自动检测并安装缺失的
+  Visual C++ 运行库、RDPWrap 和 Interception 输入驱动。
+- RDPWrap / Interception 是可在安装向导中取消的默认勾选项；安装器会显示当前
+  依赖状态和需要重启的提示。已安装的组件会跳过。
+- 安装器带有相应许可说明；便携 zip 和原有手动安装方式保持不变。
+
 ## 🎮 输入状态修复
 
 - 原生宿主现在跟踪已经发给远端、尚未收到 keyup / button-up 的键盘键和鼠标按键。

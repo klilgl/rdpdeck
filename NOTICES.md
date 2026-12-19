@@ -6,7 +6,8 @@ It depends on the following third-party components. **None of these binaries
 are committed to this repository** — obtain them via `scripts/fetch-deps.ps1`
 or your package manager, and respect their licenses. Release packages (zip) do
 ship the runtime DLLs; the FFmpeg obligations that follow from that are spelled
-out in `COMPLIANCE.md`.
+out in `COMPLIANCE.md`. The optional Windows installer (`RdpDeck-Setup-*.exe`)
+may additionally carry the dependency installers described below.
 
 ## FreeRDP
 - License: Apache License 2.0
@@ -60,20 +61,33 @@ out in `COMPLIANCE.md`.
 ## Microsoft Visual C++ Runtime
 - License: Microsoft Visual C++ Redistributable terms (proprietary, redistributable)
 - Provides: `msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`
-- Install the official VC++ Redistributable rather than bundling these DLLs.
+- The Windows installer includes Microsoft's official `vc_redist.x64.exe` and
+  runs it silently if the runtime is not detected. The `native/runtime` folder
+  also ships the VC++ runtime DLLs used by the native host.
 
 ## Interception (input isolation driver)
-- License: MIT
+- License: dual-licensed. Non-commercial use is under LGPLv3 for the library and
+  its source, with permission to redistribute the official binary assets once
+  communication with the drivers happens through the library/API. Commercial
+  use requires a separate commercial license from the author.
 - Project: https://github.com/oblitum/Interception
-- A separate kernel driver, installed by the user. Not part of this repo.
+- The Windows installer bundles the official command-line installer and x64
+  `interception.dll` for optional installation. LGPLv3 text is included in the
+  package (`LICENSE.LGPLv3` and `docs/licenses/Interception-LGPL-3.0.txt`).
+- The driver is a separate kernel filter and requires a reboot after install.
+  Commercial users must obtain the appropriate upstream license.
 
 ## RDP Wrapper (RDPWrap)
-- Author: Stas'M Corp / sebaxakerhtc mod
-- Project: https://github.com/stascorp/rdpwrap
-- **Freeware, not open-source licensed; NOT bundled here.** Users install it
-  separately. RDPWrap patches Microsoft's `termsrv.dll` to enable multiple
-  RDP sessions on client Windows. This may conflict with your Microsoft EULA —
-  see the disclaimer in `README.md`. Use at your own risk and discretion.
+- License: Apache License 2.0 (upstream `stascorp/rdpwrap` and the
+  `sebaxakerhtc/rdpwrap` community mod used for current Windows builds)
+- Project: https://github.com/stascorp/rdpwrap and
+  https://github.com/sebaxakerhtc/rdpwrap
+- The RDPWrap components (RDPWInst, rdpwrap.dll, rdpwrap.ini, RDP_CnC) are not
+  committed to this repository. The optional Windows installer includes them
+  and installs them when RDPWrap is detected as missing.
+- RDPWrap patches Microsoft's `termsrv.dll` to enable multiple RDP sessions on
+  client Windows. This may conflict with your Microsoft EULA — see the
+  disclaimer in `README.md`. Use at your own risk and discretion.
 
 ## Microsoft termsrv.dll / Windows updates
 - **Not redistributed.** `termsrv.dll` and Windows update packages (.msu) are
